@@ -1,0 +1,378 @@
+//! 기술 문서 플러그인.
+//!
+//! 코어 API(`ewm-core-api`)에만 의존한다. HTML을 모르고 화면 조각(`PageView`, `Card`)만 돌려준다.
+//! 메뉴: 기술 문서 (`/p/docs`), 명령어 모아보기 (`/p/commands`), 문서 보기 (`/p/doc?uid=`).
+
+use ewm_core_api::*;
+
+pub struct KnowledgePlugin;
+
+pub const ID: &str = "knowledge";
+
+impl Plugin for KnowledgePlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest {
+            id: ID.into(),
+            name: "기술 문서".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            requires_api: ApiVersion { major: 1, minor: 0 },
+        }
+    }
+
+    fn register(&self, reg: &mut Registry) {
+        reg.add_menu(MenuItem { title: "기술 문서".into(), path: "/p/docs".into(), order: 20, mobile_tab: true });
+        reg.add_kind(KindInfo {
+            kind: "doc".into(),
+            label: "문서".into(),
+            detail_href: "/p/doc?uid={uid}".into(),
+            search_tab: true,
+        });
+        reg.add_kind(KindInfo {
+            kind: "command".into(),
+            label: "명령어".into(),
+            detail_href: "/p/command?uid={uid}".into(),
+            search_tab: true,
+        });
+        reg.add_page("docs", Box::new(DocsPage));
+        reg.add_page("doc", Box::new(DocPage));
+        reg.add_page("command", Box::new(CommandPage));
+        reg.add_page("commands", Box::new(CommandsPage));
+        reg.add_dashboard_card(10, Box::new(DocCountCard));
+        reg.add_dashboard_card(11, Box::new(CommandCountCard));
+        reg.add_dashboard_card(30, Box::new(RecentDocsCard));
+    }
+}
+
+fn doc_href(uid: &str) -> String {
+    format!("/p/doc?uid={}", url_encode(uid))
+}
+
+fn doc_item(r: &RecordSummary, now: i64) -> Item {
+    let folder = r.fields.get("folder").filter(|f| !f.is_empty()).cloned().unwrap_or_else(|| "(최상위)".into());
+    Item {
+        title: r.title.clone(),
+        subtitle: Some(format!("{folder} · {}", relative_time(r.updated_at, now))),
+        href: Some(doc_href(&r.uid)),
+        badge: r.tags.first().cloned(),
+    }
+}
+
+/// 코드 안에 들어 있는 것보다 긴 울타리(```)를 만든다.
+fn fence_for(code: &str) -> String {
+    let mut max = 0;
+    let mut cur = 0;
+    for c in code.chars() {
+        if c == '`' {
+            cur += 1;
+            max = max.max(cur);
+        } else {
+            cur = 0;
+        }
+    }
+    "`".repeat((max + 1).max(3))
+}
+
+fn code_block(lang: &str, code: &str) -> String {
+    let f = fence_for(code);
+    format!("{f}{lang}\n{code}\n{f}\n")
+}
+
+fn chip_href(base: &str, params: &[(&str, &str)]) -> String {
+    let q: Vec<String> = params
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{k}={}", url_encode(v)))
+        .collect();
+    if q.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", q.join("&"))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+struct DocsPage;
+
+impl PageProvider for DocsPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let folder = params.get("folder").map(String::as_str).unwrap_or("");
+        let tag = params.get("tag").map(String::as_str).unwrap_or("");
+        let sort = params.get("sort").map(String::as_str).unwrap_or("recent");
+        let now = unix_now();
+
+        let mut blocks = vec![Block::Actions(vec![
+            ("명령어 모아보기".into(), "/p/commands".into()),
+            ("문서 검색".into(), "/search?kind=doc".into()),
+        ])];
+
+        let folders = q.folders("doc")?;
+        if !folders.is_empty() {
+            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("tag", tag), ("sort", sort)]), folder.is_empty())];
+            for (f, n) in folders {
+                let href = chip_href("/p/docs", &[("folder", &f), ("tag", tag), ("sort", sort)]);
+                let sel = f == folder;
+                chips.push((format!("{f} {n}"), href, sel));
+            }
+            blocks.push(Block::Heading("폴더".into()));
+            blocks.push(Block::Chips(chips));
+        }
+
+        let tags = q.tags("doc")?;
+        if !tags.is_empty() {
+            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("folder", folder), ("sort", sort)]), tag.is_empty())];
+            for (t, n) in tags.into_iter().take(40) {
+                let href = chip_href("/p/docs", &[("folder", folder), ("tag", &t), ("sort", sort)]);
+                let sel = t.eq_ignore_ascii_case(tag);
+                chips.push((format!("#{t} {n}"), href, sel));
+            }
+            blocks.push(Block::Heading("태그".into()));
+            blocks.push(Block::Chips(chips));
+        }
+
+        let filter = ListFilter {
+            kind: Some("doc".into()),
+            tag: (!tag.is_empty()).then(|| tag.to_string()),
+            path_prefix: (!folder.is_empty()).then(|| format!("{folder}/")),
+            text: None,
+        };
+        let order = if sort == "title" { ListOrder::Title } else { ListOrder::RecentlyUpdated };
+        let docs = q.list(&filter, order, 500)?;
+        blocks.push(Block::Chips(vec![
+            ("최근 수정순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag)]), sort != "title"),
+            ("폴더·이름순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("sort", "title")]), sort == "title"),
+        ]));
+        blocks.push(Block::Heading(format!("문서 {}개", docs.len())));
+        if docs.is_empty() {
+            blocks.push(Block::Text("조건에 맞는 문서가 없습니다.".into()));
+        } else {
+            blocks.push(Block::Items(docs.iter().map(|d| doc_item(d, now)).collect()));
+        }
+        Ok(PageView { title: "기술 문서".into(), blocks })
+    }
+}
+
+struct DocPage;
+
+const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
+
+impl PageProvider for DocPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let uid = params.get("uid").cloned().unwrap_or_default();
+        let Some(doc) = q.get(&uid)? else {
+            return Ok(PageView {
+                title: "문서를 찾을 수 없음".into(),
+                blocks: vec![
+                    Block::Text("원본에서 지워졌거나 이름이 바뀌었을 수 있습니다.".into()),
+                    Block::Actions(vec![("기술 문서 목록".into(), "/p/docs".into())]),
+                ],
+            });
+        };
+        let now = unix_now();
+        let mut blocks = Vec::new();
+        let mut actions = Vec::new();
+        if let Some(url) = doc.fields.get("open_url") {
+            actions.push(("Obsidian에서 열기".to_string(), url.clone()));
+        }
+        actions.push(("목록으로".into(), "/p/docs".into()));
+        blocks.push(Block::Actions(actions));
+
+        let mut props = vec![("위치".to_string(), doc.source.path.clone())];
+        props.push(("수정".into(), relative_time(doc.updated_at, now)));
+        if !doc.tags.is_empty() {
+            props.push(("태그".into(), doc.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")));
+        }
+        for (k, v) in &doc.fields {
+            if !HIDDEN_FIELDS.contains(&k.as_str()) {
+                props.push((k.clone(), v.clone()));
+            }
+        }
+        if let Some(err) = doc.fields.get("properties_error") {
+            props.push(("⚠ 속성 오류".into(), err.clone()));
+        }
+        blocks.push(Block::Properties(props));
+        // 본문 첫 줄이 제목과 같은 H1이면 화면 제목과 겹치므로 뺀다.
+        let body = match doc.body.split_once('\n') {
+            Some((first, rest)) if first.trim_start_matches('#').trim() == doc.title && first.starts_with("# ") => rest,
+            _ => doc.body.as_str(),
+        };
+        blocks.push(Block::Markdown(body.to_string()));
+
+        let linked: Vec<Item> = q
+            .linked(&doc.uid)?
+            .iter()
+            .filter(|r| r.kind == "doc")
+            .map(|r| doc_item(r, now))
+            .collect();
+        if !linked.is_empty() {
+            blocks.push(Block::Heading("연결된 문서".into()));
+            blocks.push(Block::Items(linked));
+        }
+        Ok(PageView { title: doc.title, blocks })
+    }
+}
+
+struct CommandPage;
+
+impl PageProvider for CommandPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let uid = params.get("uid").cloned().unwrap_or_default();
+        let Some(cmd) = q.get(&uid)? else {
+            return Ok(PageView {
+                title: "명령어를 찾을 수 없음".into(),
+                blocks: vec![Block::Actions(vec![("명령어 모아보기".into(), "/p/commands".into())])],
+            });
+        };
+        let lang = cmd.fields.get("lang").cloned().unwrap_or_default();
+        let doc_uid = cmd.fields.get("doc_uid").cloned().unwrap_or_default();
+        let doc_title = cmd.fields.get("doc_title").cloned().unwrap_or_default();
+        let mut props = vec![("문서".to_string(), doc_title.clone())];
+        if let Some(s) = cmd.fields.get("section") {
+            props.push(("단락".into(), s.clone()));
+        }
+        if !lang.is_empty() {
+            props.push(("언어".into(), lang.clone()));
+        }
+        Ok(PageView {
+            title: cmd.title.clone(),
+            blocks: vec![
+                Block::Markdown(code_block(&lang, &cmd.body)),
+                Block::Properties(props),
+                Block::Actions(vec![
+                    ("문서 전체 보기".into(), doc_href(&doc_uid)),
+                    ("명령어 모아보기".into(), "/p/commands".into()),
+                ]),
+            ],
+        })
+    }
+}
+
+struct CommandsPage;
+
+impl PageProvider for CommandsPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let tag = params.get("tag").map(String::as_str).unwrap_or("");
+        let mut blocks = vec![Block::Text(
+            "문서 안의 코드 블록을 모았습니다. 검색은 통합 검색의 명령어 탭에서 할 수 있어요.".into(),
+        )];
+        blocks.push(Block::Actions(vec![("명령어 검색".into(), "/search?kind=command".into())]));
+        let tags = q.tags("command")?;
+        if !tags.is_empty() {
+            let mut chips = vec![("전체".to_string(), "/p/commands".to_string(), tag.is_empty())];
+            for (t, n) in tags.into_iter().take(40) {
+                let sel = t.eq_ignore_ascii_case(tag);
+                chips.push((format!("#{t} {n}"), chip_href("/p/commands", &[("tag", &t)]), sel));
+            }
+            blocks.push(Block::Chips(chips));
+        }
+        let filter = ListFilter {
+            kind: Some("command".into()),
+            tag: (!tag.is_empty()).then(|| tag.to_string()),
+            ..Default::default()
+        };
+        let cmds = q.list(&filter, ListOrder::Title, 300)?;
+        blocks.push(Block::Heading(format!("명령어 {}개", cmds.len())));
+
+        // 문서별로 묶어서 보여준다 (목록이 경로순이므로 같은 문서는 붙어 있다).
+        let mut groups: Vec<(String, String, Vec<String>)> = Vec::new(); // (doc_uid, doc_title, 블록들)
+        for c in &cmds {
+            let Some(full) = q.get(&c.uid)? else { continue };
+            let doc_uid = c.fields.get("doc_uid").cloned().unwrap_or_default();
+            let lang = c.fields.get("lang").cloned().unwrap_or_default();
+            let mut md = String::new();
+            if let Some(s) = c.fields.get("section") {
+                md.push_str(&format!("**{s}**\n\n"));
+            }
+            md.push_str(&code_block(&lang, &full.body));
+            match groups.last_mut() {
+                Some(g) if g.0 == doc_uid => g.2.push(md),
+                _ => {
+                    let title = c.fields.get("doc_title").cloned().unwrap_or_else(|| c.source.path.clone());
+                    groups.push((doc_uid, title, vec![md]));
+                }
+            }
+        }
+        for (doc_uid, title, parts) in groups {
+            blocks.push(Block::Items(vec![Item {
+                title,
+                subtitle: None,
+                href: Some(doc_href(&doc_uid)),
+                badge: Some(format!("{}개", parts.len())),
+            }]));
+            blocks.push(Block::Markdown(parts.join("\n")));
+        }
+        Ok(PageView { title: "명령어 모아보기".into(), blocks })
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+struct DocCountCard;
+impl DashboardCardProvider for DocCountCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        Ok(Card {
+            title: "기술 문서".into(),
+            content: CardContent::Stat { value: q.count(Some("doc"))?.to_string(), label: "개 문서".into() },
+            href: Some("/p/docs".into()),
+            tone: None,
+        })
+    }
+}
+
+struct CommandCountCard;
+impl DashboardCardProvider for CommandCountCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        Ok(Card {
+            title: "명령어".into(),
+            content: CardContent::Stat { value: q.count(Some("command"))?.to_string(), label: "개 코드 블록".into() },
+            href: Some("/p/commands".into()),
+            tone: None,
+        })
+    }
+}
+
+struct RecentDocsCard;
+impl DashboardCardProvider for RecentDocsCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        let now = unix_now();
+        let filter = ListFilter { kind: Some("doc".into()), ..Default::default() };
+        let items: Vec<Item> = q.list(&filter, ListOrder::RecentlyUpdated, 6)?.iter().map(|d| doc_item(d, now)).collect();
+        Ok(Card {
+            title: "최근 바뀐 문서".into(),
+            content: if items.is_empty() {
+                CardContent::Text("아직 색인된 문서가 없습니다. 설정에서 원본 폴더를 확인하세요.".into())
+            } else {
+                CardContent::List(items)
+            },
+            href: Some("/p/docs".into()),
+            tone: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fence_longer_than_content() {
+        assert_eq!(fence_for("echo hi"), "```");
+        assert_eq!(fence_for("a ``` b"), "````");
+    }
+
+    #[test]
+    fn registers_menu_pages_and_kinds() {
+        let mut reg = Registry::default();
+        KnowledgePlugin.register(&mut reg);
+        assert_eq!(reg.menus[0].path, "/p/docs");
+        assert!(reg.pages.contains_key("doc"));
+        assert!(reg.pages.contains_key("commands"));
+        assert_eq!(reg.kind("doc").unwrap().detail_href, "/p/doc?uid={uid}");
+        assert_eq!(reg.dashboard_cards.len(), 3);
+    }
+
+    #[test]
+    fn chip_href_skips_empty() {
+        assert_eq!(chip_href("/p/docs", &[("folder", ""), ("tag", "rhel 9")]), "/p/docs?tag=rhel%209");
+    }
+}

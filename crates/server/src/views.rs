@@ -1,0 +1,471 @@
+//! 화면(HTML). 플러그인이 돌려준 화면 조각을 여기서 HTML로 바꾼다.
+
+use ewm_core::plugins::PluginState;
+use ewm_core_api::{relative_time, unix_now, url_encode, Block, Card, CardContent, Item, PageView, CORE_API_VERSION};
+use maud::{html, Markup, PreEscaped, DOCTYPE};
+
+use crate::app::{App, SearchParams};
+use crate::markdown;
+
+/// 2차 이후에 붙을 메뉴 (확정된 메뉴 7개 중 아직 없는 것).
+const PLANNED_MENUS: &[(&str, &str)] = &[("장비", "2차"), ("작업 일정", "2차"), ("장애 이력", "2차")];
+
+const ICON_HOME: &str = "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z";
+const ICON_SEARCH: &str = "M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.8 4.8-1.4 1.4-4.8-4.8A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z";
+const ICON_DOC: &str = "M6 2h8l6 6v14H6zm7 1.5V9h5.5M9 13h8M9 17h8";
+const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
+
+fn icon(d: &str) -> Markup {
+    html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" { path d=(d) {} } }
+}
+
+fn icon_for(path: &str) -> &'static str {
+    match path {
+        "/" => ICON_HOME,
+        "/search" => ICON_SEARCH,
+        "/settings" => ICON_GEAR,
+        _ => ICON_DOC,
+    }
+}
+
+struct Nav {
+    title: String,
+    path: String,
+    mobile: bool,
+}
+
+fn nav_items(app: &App) -> Vec<Nav> {
+    let mut v = vec![
+        Nav { title: "대시보드".into(), path: "/".into(), mobile: true },
+        Nav { title: "통합 검색".into(), path: "/search".into(), mobile: true },
+    ];
+    for m in &app.registry.menus {
+        v.push(Nav { title: m.title.clone(), path: m.path.clone(), mobile: m.mobile_tab });
+    }
+    v
+}
+
+fn is_active(current: &str, path: &str) -> bool {
+    if path == "/" {
+        current == "/"
+    } else {
+        current == path || current.starts_with(&format!("{path}/")) || current.starts_with(&format!("{path}?"))
+    }
+}
+
+pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
+    let nav = nav_items(app);
+    let settings_active = is_active(current, "/settings");
+    html! {
+        (DOCTYPE)
+        html lang="ko" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="theme-color" content="#172554";
+                meta name="apple-mobile-web-app-capable" content="yes";
+                meta name="mobile-web-app-capable" content="yes";
+                meta name="apple-mobile-web-app-status-bar-style" content="black-translucent";
+                meta name="apple-mobile-web-app-title" content="업무 관리";
+                link rel="manifest" href="/manifest.webmanifest";
+                link rel="apple-touch-icon" href="/apple-touch-icon.png";
+                link rel="icon" href="/icons/icon-192.png";
+                link rel="stylesheet" href="/static/app.css";
+                title { (title) " · 업무 관리" }
+            }
+            body {
+                div.shell {
+                    nav.side {
+                        a.brand href="/" { "업무 관리" }
+                        @for n in &nav {
+                            a.navlink.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
+                        }
+                        @for (t, badge) in PLANNED_MENUS {
+                            span.navlink.planned title="다음 단계에서 추가됩니다" { (icon(ICON_DOC)) span { (t) } em { (badge) } }
+                        }
+                        a.navlink.on[settings_active] href="/settings" { (icon(ICON_GEAR)) span { "설정" } }
+                    }
+                    main {
+                        h1.pagetitle { (title) }
+                        (body)
+                    }
+                }
+                nav.tabs {
+                    @for n in nav.iter().filter(|n| n.mobile) {
+                        a.tab.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
+                    }
+                    a.tab.on[settings_active] href="/settings" { (icon(ICON_GEAR)) span { "설정" } }
+                }
+                script src="/static/app.js" defer {}
+            }
+        }
+    }
+    .into_string()
+}
+
+// ---------------------------------------------------------------------------
+// 공통 조각
+// ---------------------------------------------------------------------------
+
+fn items(list: &[Item]) -> Markup {
+    html! {
+        ul.items {
+            @for it in list {
+                li {
+                    @match &it.href {
+                        Some(h) => a.item href=(h) { (item_inner(it)) },
+                        None => div.item { (item_inner(it)) },
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn item_inner(it: &Item) -> Markup {
+    html! {
+        span.item-main {
+            span.item-title { (it.title) }
+            @if let Some(s) = &it.subtitle { span.item-sub { (s) } }
+        }
+        @if let Some(b) = &it.badge { span.badge { (b) } }
+    }
+}
+
+fn card(c: &Card) -> Markup {
+    let tone = c.tone.clone().unwrap_or_default();
+    let inner = html! {
+        h2.card-title { (c.title) }
+        @match &c.content {
+            CardContent::Stat { value, label } => div.stat { strong { (value) } span { (label) } },
+            CardContent::List(list) => (items(list)),
+            CardContent::Text(t) => p.muted { (t) },
+        }
+    };
+    html! {
+        section.card class=(format!("tone-{tone}")) {
+            @if let (Some(h), CardContent::Stat { .. }) = (&c.href, &c.content) {
+                a.cardlink href=(h) { (inner) }
+            } @else {
+                (inner)
+                @if let Some(h) = &c.href { a.more href=(h) { "더 보기 →" } }
+            }
+        }
+    }
+}
+
+fn block(b: &Block) -> Markup {
+    match b {
+        Block::Heading(t) => html! { h2.section { (t) } },
+        Block::Text(t) => html! { p.muted { (t) } },
+        Block::Items(list) => items(list),
+        Block::Chips(chips) => html! {
+            div.chips { @for (name, href, on) in chips { a.chip.on[*on] href=(href) { (name) } } }
+        },
+        Block::Markdown(md) => html! { div.md { (PreEscaped(markdown::render(md))) } },
+        Block::Actions(list) => html! {
+            div.actions { @for (name, href) in list { a.btn href=(href) { (name) } } }
+        },
+        Block::Properties(props) => html! {
+            dl.props { @for (k, v) in props { dt { (k) } dd { (v) } } }
+        },
+    }
+}
+
+/// `\u{1}`…`\u{2}` 로 표시된 강조 구간을 `<mark>` 로 바꾼다.
+fn highlight(s: &str) -> Markup {
+    let mut out = String::new();
+    for ch in s.chars() {
+        match ch {
+            '\u{1}' => out.push_str("<mark>"),
+            '\u{2}' => out.push_str("</mark>"),
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    // 짝이 맞지 않는 강조 닫기
+    let opens = out.matches("<mark>").count();
+    let closes = out.matches("</mark>").count();
+    for _ in closes..opens {
+        out.push_str("</mark>");
+    }
+    PreEscaped(out)
+}
+
+fn search_form(q: &str, kind: &str, autofocus: bool) -> Markup {
+    html! {
+        form.searchbar action="/search" method="get" role="search" {
+            input #q type="search" name="q" value=(q) placeholder="명령어, 문서, 태그 검색 (예: grub2, tag:rhel)"
+                autocomplete="off" autocapitalize="off" spellcheck="false" autofocus[autofocus];
+            @if !kind.is_empty() { input type="hidden" name="kind" value=(kind); }
+            button type="submit" { "검색" }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 화면
+// ---------------------------------------------------------------------------
+
+pub fn dashboard(app: &App) -> String {
+    let q = app.query();
+    let mut cards = Vec::new();
+    for (_, provider) in &app.registry.dashboard_cards {
+        let c = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.card(q))) {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => error_card(&e.to_string()),
+            Err(_) => error_card("카드를 만드는 중 오류"),
+        };
+        cards.push(c);
+    }
+    cards.push(index_card(app));
+    cards.push(Card {
+        title: "다음 단계".into(),
+        content: CardContent::List(vec![
+            Item {
+                title: "작성 기능".into(),
+                subtitle: Some("기술 문서 작성, 고객사 추가".into()),
+                href: None,
+                badge: Some("1차 다음".into()),
+            },
+            Item {
+                title: "장비 · 작업 일정 · 장애 이력".into(),
+                subtitle: Some("Excel 양식이 정해지면 연결".into()),
+                href: None,
+                badge: Some("2차".into()),
+            },
+        ]),
+        href: None,
+        tone: None,
+    });
+    let body = html! {
+        (search_form("", "", false))
+        div.grid { @for c in &cards { (card(c)) } }
+    };
+    layout(app, "/", "대시보드", body)
+}
+
+fn error_card(msg: &str) -> Card {
+    Card { title: "오류".into(), content: CardContent::Text(msg.into()), href: None, tone: Some("critical".into()) }
+}
+
+fn index_card(app: &App) -> Card {
+    let st = app.indexer.status();
+    let now = unix_now();
+    let (value, label) = match st.last_run {
+        Some(t) => (relative_time(t, now), "마지막 색인".to_string()),
+        None => ("대기".to_string(), "첫 색인 전".to_string()),
+    };
+    let warn = !st.warnings.is_empty() || st.sources.iter().any(|s| !s.available);
+    Card {
+        title: if warn { format!("색인 상태 · 경고 {}건", st.warnings.len()) } else { "색인 상태".into() },
+        content: CardContent::Stat { value, label },
+        href: Some("/settings".into()),
+        tone: warn.then(|| "warning".into()),
+    }
+}
+
+pub fn search_page(app: &App, p: &SearchParams) -> String {
+    let body = html! {
+        (search_form(&p.q, &p.kind, true))
+        div #results { (search_results(app, p)) }
+    };
+    let title = if p.q.is_empty() { "통합 검색".to_string() } else { format!("{} - 검색", p.q) };
+    layout(app, "/search", &title, body)
+}
+
+pub fn search_results(app: &App, p: &SearchParams) -> Markup {
+    let q = p.q.trim();
+    if q.is_empty() {
+        return search_help();
+    }
+    let tabs: Vec<_> = app.registry.kinds.iter().filter(|k| k.search_tab).collect();
+    let kind = (!p.kind.is_empty()).then_some(p.kind.as_str());
+    let hits = match crate::app::search(app, q, kind, 100) {
+        Ok(h) => h,
+        Err(e) => return html! { p.error { "검색 오류: " (e) } },
+    };
+    let counts: Vec<(String, String, usize)> = tabs
+        .iter()
+        .map(|k| {
+            let n = crate::app::search(app, q, Some(&k.kind), 200).map(|h| h.len()).unwrap_or(0);
+            (k.kind.clone(), k.label.clone(), n)
+        })
+        .collect();
+    let total: usize = counts.iter().map(|c| c.2).sum();
+    let qenc = url_encode(q);
+    html! {
+        div.chips.tabs-kind {
+            a.chip.on[kind.is_none()] href=(format!("/search?q={qenc}")) data-kind="" { "전체 " (total) }
+            @for (k, label, n) in &counts {
+                a.chip.on[kind == Some(k.as_str())] href=(format!("/search?q={qenc}&kind={k}")) data-kind=(k) { (label) " " (n) }
+            }
+        }
+        @if hits.is_empty() {
+            p.muted { "결과가 없습니다. 검색어를 줄이거나 다른 말로 찾아보세요." }
+        }
+        ul.hits {
+            @for h in &hits {
+                @let info = app.registry.kind(&h.record.kind);
+                @let href = info.map(|i| i.detail_href.replace("{uid}", &url_encode(&h.record.uid)));
+                @let label = info.map(|i| i.label.clone()).unwrap_or_else(|| h.record.kind.clone());
+                li.hit {
+                    a href=(href.unwrap_or_else(|| "#".into())) {
+                        div.hit-head {
+                            span.kind class=(format!("k-{}", h.record.kind)) { (label) }
+                            span.hit-title { (h.record.title) }
+                        }
+                        @if h.record.kind == "command" {
+                            pre.snippet { code { (highlight(&h.snippet)) } }
+                        } @else {
+                            p.snippet { (highlight(&h.snippet)) }
+                        }
+                        div.hit-meta {
+                            @if let Some(t) = h.record.fields.get("doc_title") { span { (t) } }
+                            span { (h.record.source.path) }
+                            @for t in h.record.tags.iter().take(4) { span.tag { "#" (t) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn search_help() -> Markup {
+    html! {
+        div.help {
+            h2.section { "검색 방법" }
+            ul.tips {
+                li { code { "grub2 mkconfig" } " 두 단어가 모두 들어간 것" }
+                li { code { "\"link down\"" } " 따옴표로 묶으면 붙어 있는 구절" }
+                li { code { "tag:rhel" } " 태그로 좁히기" }
+                li { code { "kind:command" } " 명령어만 (doc, command)" }
+                li { code { "vendor:HPE" } " 문서 속성 값으로 좁히기 (고객사도 속성으로 넣으면 같은 방식)" }
+                li { "한 글자·두 글자 검색어도 됩니다 (조금 느릴 수 있어요)." }
+            }
+        }
+    }
+}
+
+pub fn plugin_page(app: &App, page: &str, view: Result<PageView, String>) -> String {
+    let current = app
+        .registry
+        .menus
+        .iter()
+        .find(|m| m.path == format!("/p/{page}"))
+        .map(|m| m.path.clone())
+        // 문서·명령어 상세는 기술 문서 메뉴에 속한다.
+        .unwrap_or_else(|| "/p/docs".into());
+    match view {
+        Ok(v) => {
+            let body = html! { @for b in &v.blocks { (block(b)) } };
+            layout(app, &current, &v.title, body)
+        }
+        Err(e) => layout(app, &current, "오류", html! { p.error { (e) } }),
+    }
+}
+
+pub fn not_found(app: &App) -> String {
+    layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
+}
+
+pub fn settings(app: &App) -> String {
+    let st = app.indexer.status();
+    let now = unix_now();
+    let body = html! {
+        h2.section { "원본 폴더" }
+        @if app.cfg.sources.is_empty() {
+            p.error { "설정 파일에 원본(sources)이 없습니다." }
+        }
+        div.table-wrap {
+            table {
+                thead { tr { th { "ID" } th { "어댑터" } th { "경로" } th { "상태" } th { "파일" } } }
+                tbody {
+                    @for s in &app.cfg.sources {
+                        @let ss = st.sources.iter().find(|x| x.id == s.id);
+                        tr {
+                            td { (s.id) }
+                            td { (s.adapter) }
+                            td.path { (s.path.display()) }
+                            td {
+                                @match ss {
+                                    Some(x) if x.available => span.ok { "정상" },
+                                    Some(_) => span.bad { "폴더 없음" },
+                                    None => span.muted { "확인 전" },
+                                }
+                            }
+                            td { (ss.map(|x| x.files).unwrap_or(0)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        h2.section { "색인" }
+        dl.props {
+            dt { "마지막 실행" }
+            dd { @match st.last_run { Some(t) => { (relative_time(t, now)) " (" (st.last_duration_ms) "ms)" }, None => "아직 없음" } }
+            dt { "다시 훑는 주기" } dd { (app.cfg.index.rescan_seconds) "초" }
+            dt { "검색 DB" } dd.path { (app.cfg.db_path().display()) }
+            dt { "레코드" } dd { (app.query().count(None).unwrap_or(0)) "개" }
+        }
+        div.actions {
+            form method="post" action="/settings/reindex" { button.btn type="submit" { "지금 다시 훑기" } }
+            form method="post" action="/settings/reindex" onsubmit="return confirm('검색 DB를 비우고 처음부터 다시 만듭니다. 원본 파일은 건드리지 않습니다.')" {
+                input type="hidden" name="full" value="1";
+                button.btn.secondary type="submit" { "검색 DB 다시 만들기" }
+            }
+        }
+        @if !st.warnings.is_empty() {
+            h3 { "경고 " (st.warnings.len()) "건" }
+            ul.warnings { @for w in &st.warnings { li { (w) } } }
+        }
+
+        h2.section { "플러그인" }
+        div.table-wrap {
+            table {
+                thead { tr { th { "ID" } th { "이름" } th { "버전" } th { "필요 API" } th { "상태" } } }
+                tbody {
+                    @for p in &app.plugins {
+                        tr {
+                            td { (p.id) } td { (p.name) } td { (p.version) } td { (p.requires_api) }
+                            td {
+                                @match &p.state {
+                                    PluginState::Enabled => span.ok { "켜짐" },
+                                    PluginState::Disabled => span.muted { "꺼짐 (설정)" },
+                                    PluginState::Incompatible => span.bad { "버전 안 맞음" },
+                                    PluginState::Failed(e) => span.bad { "오류: " (e) },
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        h2.section { "정보" }
+        dl.props {
+            dt { "프로그램 버전" } dd { (env!("CARGO_PKG_VERSION")) }
+            dt { "코어 API" } dd { (CORE_API_VERSION) }
+            dt { "설정 파일" } dd.path { (app.config_path.display()) }
+            dt { "서버 주소" } dd { (app.cfg.server.bind) ":" (app.cfg.server.port) }
+        }
+        p.muted { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 지워도 다시 만들 수 있습니다." }
+    };
+    layout(app, "/settings", "설정", body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlight_escapes_and_marks() {
+        let m = highlight("a <b> \u{1}grub\u{2} & \u{1}open");
+        assert_eq!(m.into_string(), "a &lt;b&gt; <mark>grub</mark> &amp; <mark>open</mark>");
+    }
+}

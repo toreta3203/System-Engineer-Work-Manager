@@ -1,0 +1,15 @@
+[package]
+name = "ewm-adapter-obsidian"
+description = "Obsidian vault(Markdown + Properties) 어댑터"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true
+serde_yaml.workspace = true
+walkdir.workspace = true
+percent-encoding.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

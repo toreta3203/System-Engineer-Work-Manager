@@ -1,0 +1,10 @@
+[package]
+name = "ewm-core-api"
+description = "플러그인과 어댑터가 의존하는 공통 약속(코어 API)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

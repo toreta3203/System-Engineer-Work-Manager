@@ -1,0 +1,9 @@
+[package]
+name = "ewm-plugin-knowledge"
+description = "기술 문서 플러그인: 문서 목록, 문서 보기, 명령어 모아보기, 대시보드 카드"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true

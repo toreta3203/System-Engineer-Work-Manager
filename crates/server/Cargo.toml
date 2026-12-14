@@ -1,0 +1,30 @@
+[package]
+name = "ewm-server"
+description = "웹 서버(axum)와 명령줄 도구. Mac mini에서 실행한다."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ewm"
+path = "src/main.rs"
+
+[dependencies]
+ewm-core-api.workspace = true
+ewm-core.workspace = true
+ewm-adapter-obsidian.workspace = true
+ewm-plugin-knowledge.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+tokio.workspace = true
+axum.workspace = true
+maud.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+pulldown-cmark.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
