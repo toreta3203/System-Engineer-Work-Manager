@@ -101,7 +101,9 @@ impl PageProvider for DocsPage {
         let sort = params.get("sort").map(String::as_str).unwrap_or("recent");
         let now = unix_now();
 
+        let new_href = if folder.is_empty() { "/a/doc-new".to_string() } else { format!("/a/doc-new?folder={}", url_encode(folder)) };
         let mut blocks = vec![Block::Actions(vec![
+            ("새 문서".into(), new_href),
             ("명령어 모아보기".into(), "/p/commands".into()),
             ("문서 검색".into(), "/search?kind=doc".into()),
         ])];
@@ -174,6 +176,7 @@ impl PageProvider for DocPage {
         if let Some(url) = doc.fields.get("open_url") {
             actions.push(("Obsidian에서 열기".to_string(), url.clone()));
         }
+        actions.push(("고치기".into(), format!("/a/doc-edit?uid={}", url_encode(&doc.uid))));
         actions.push(("목록으로".into(), "/p/docs".into()));
         blocks.push(Block::Actions(actions));
 

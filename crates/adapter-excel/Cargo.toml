@@ -1,0 +1,10 @@
+[package]
+name = "ewm-adapter-excel"
+description = "Excel(.xlsx) 표 어댑터: 장비, 작업 일정, 장애 이력"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true
+umya-spreadsheet.workspace = true

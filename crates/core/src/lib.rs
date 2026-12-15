@@ -11,6 +11,7 @@ pub mod events;
 pub mod indexer;
 pub mod plugins;
 pub mod store;
+pub mod writer;
 
 pub use config::Config;
 pub use store::Store;

@@ -1,0 +1,9 @@
+[package]
+name = "ewm-plugin-authoring"
+description = "작성 플러그인: 웹에서 기술 문서(Obsidian) 새로 쓰기·고치기"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true

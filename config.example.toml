@@ -23,7 +23,21 @@ adapter = "obsidian"
 path = "samples/vault"
 # Obsidian 앱의 vault 이름 ("Obsidian에서 열기" 버튼에 사용)
 options = { vault_name = "vault" }
+# 새 문서 입력 화면의 속성 칸 (작업문서 양식이 정해지면 바꾸세요). 키=화면 이름
+# options = { vault_name = "vault", doc_properties = "customer=고객사, vendor=제조사, model=모델, serial=시리얼 넘버, os=OS / 버전" }
+
+# 원본: Excel 표 (장비, 작업 일정, 장애 이력). 이 폴더의 파일에만 씁니다.
+# 파일이 없으면 웹에서 처음 저장할 때 임시 양식으로 만들어집니다.
+# 열 구성은 파일 1행(머리글)을 따릅니다. 실제 양식이 정해지면 머리글이나 아래 옵션만 바꾸면 됩니다.
+[[sources]]
+id = "excel"
+adapter = "excel"
+# 테스트용 샘플. 실제로는 OneDrive 안 앱 전용 폴더로 바꾸세요.
+#   예) path = "~/Library/CloudStorage/OneDrive-회사/EWM_Data"
+path = "samples/excel"
+# 파일·시트 이름, 제목 열 바꾸기 (필요할 때만):
+# options = { device_file = "장비.xlsx", device_sheet = "장비", device_title = "장비명,모델", schedule_file = "작업일정.xlsx", incident_file = "장애이력.xlsx" }
 
 [plugins]
-# 끌 플러그인 ID 목록. 예: disabled = ["knowledge"]
+# 끌 플러그인 ID 목록. 예: disabled = ["authoring"]  (knowledge, tables, authoring)
 disabled = []

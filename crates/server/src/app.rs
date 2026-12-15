@@ -12,8 +12,10 @@ use axum::{Form, Router};
 use ewm_core::events::EventBus;
 use ewm_core::indexer::Indexer;
 use ewm_core::plugins::{load_plugins, PluginStatus};
+use ewm_core::writer::FsWriter;
 use ewm_core::{Config, Store};
-use ewm_core_api::{Plugin, Query, Registry, SearchRequest};
+use axum::http::HeaderMap;
+use ewm_core_api::{ActionCtx, ActionResult, Plugin, Query, Registry, SearchRequest};
 use serde::Deserialize;
 
 use crate::views;
@@ -25,13 +27,18 @@ pub struct App {
     pub indexer: Indexer,
     pub registry: Registry,
     pub plugins: Vec<PluginStatus>,
+    pub writer: FsWriter,
 }
 
 pub type Shared = Arc<App>;
 
 /// 기본으로 들어 있는 플러그인 목록. 새 플러그인은 여기에 한 줄 추가한다.
 pub fn builtin_plugins() -> Vec<Box<dyn Plugin>> {
-    vec![Box::new(ewm_plugin_knowledge::KnowledgePlugin)]
+    vec![
+        Box::new(ewm_plugin_knowledge::KnowledgePlugin),
+        Box::new(ewm_plugin_tables::TablesPlugin),
+        Box::new(ewm_plugin_authoring::AuthoringPlugin),
+    ]
 }
 
 impl App {
@@ -47,7 +54,8 @@ impl App {
         let plugins = load_plugins(&builtin_plugins(), &cfg.plugins.disabled, &mut registry);
         let bus = EventBus::default();
         let indexer = Indexer::new(&cfg.sources, &registry.adapter_factories, store.clone(), bus);
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins })
+        let writer = FsWriter::new(&cfg.sources, &cfg.data_dir);
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -61,6 +69,8 @@ pub fn router(app: Shared) -> Router {
         .route("/search", get(search_page))
         .route("/search/results", get(search_results))
         .route("/p/{page}", get(plugin_page))
+        .route("/a/{action}", get(action_page).post(action_submit))
+        .route("/menu", get(|State(app): State<Shared>| async move { Html(blocking(&app, views::menu).await) }))
         .route("/settings", get(settings))
         .route("/settings/reindex", post(reindex))
         .route("/healthz", get(|| async { "ok" }))
@@ -130,11 +140,94 @@ async fn plugin_page(
             Ok(Err(e)) => Err(e.to_string()),
             Err(_) => Err("플러그인 화면을 만드는 중 오류가 났습니다.".to_string()),
         };
-        Some(views::plugin_page(a, &page, view))
+        let row_kind = params
+            .get("uid")
+            .and_then(|u| u.strip_prefix("xlsx:"))
+            .and_then(|r| r.split(':').nth(1))
+            .and_then(|r| r.split('#').next())
+            .map(String::from);
+        Some(views::plugin_page(a, &page, row_kind.as_deref(), view))
     })
     .await;
     match r {
         Some(html) => Html(html).into_response(),
+        None => not_found(State(app)).await,
+    }
+}
+
+async fn action_page(
+    State(app): State<Shared>,
+    Path(action): Path<String>,
+    Q(params): Q<BTreeMap<String, String>>,
+) -> Response {
+    let r = blocking(&app, move |a| {
+        let provider = a.registry.actions.get(&action)?;
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer };
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.render(&ctx, &params)));
+        let view = match res {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("입력 화면을 만드는 중 오류가 났습니다.".to_string()),
+        };
+        Some(views::action_page(a, view))
+    })
+    .await;
+    match r {
+        Some(html) => Html(html).into_response(),
+        None => not_found(State(app)).await,
+    }
+}
+
+/// 다른 사이트에서 몰래 보내는 POST를 막는다 (Origin/Referer 가 이 서버와 같아야 함).
+fn same_origin(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let from = headers
+        .get(header::ORIGIN)
+        .or_else(|| headers.get(header::REFERER))
+        .and_then(|h| h.to_str().ok());
+    match from {
+        None => true, // 브라우저가 아닌 도구 (curl 등)
+        Some(o) => {
+            let rest = o.split_once("://").map(|(_, r)| r).unwrap_or(o);
+            rest.split('/').next() == Some(host)
+        }
+    }
+}
+
+async fn action_submit(
+    State(app): State<Shared>,
+    Path(action): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    enum Out {
+        Redirect(String),
+        Page(String),
+    }
+    let r = blocking(&app, move |a| {
+        let provider = a.registry.actions.get(&action)?;
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer };
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.submit(&ctx, &form)));
+        Some(match res {
+            Ok(Ok(ActionResult::Saved { redirect })) => {
+                // 저장한 내용이 바로 보이도록 색인을 갱신한다.
+                if let Err(e) = a.indexer.run() {
+                    tracing::error!("저장 후 색인 실패: {e:#}");
+                }
+                Out::Redirect(redirect)
+            }
+            Ok(Ok(ActionResult::Page(v))) => Out::Page(views::action_page(a, Ok(v))),
+            Ok(Err(e)) => Out::Page(views::action_page(a, Err(e.to_string()))),
+            Err(_) => Out::Page(views::action_page(a, Err("저장 중 오류가 났습니다.".into()))),
+        })
+    })
+    .await;
+    match r {
+        Some(Out::Redirect(to)) => Redirect::to(&to).into_response(),
+        Some(Out::Page(html)) => Html(html).into_response(),
         None => not_found(State(app)).await,
     }
 }
@@ -176,19 +269,49 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let dest = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_dir(&e.path(), &dest);
+            } else {
+                std::fs::copy(e.path(), dest).unwrap();
+            }
+        }
+    }
+
+    /// 샘플 vault와 Excel을 임시 폴더에 복사해서 쓴다 (원본 샘플은 건드리지 않음).
     fn test_app() -> (Shared, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        let vault = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/vault");
+        let samples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples"));
+        copy_dir(&samples.join("vault"), &dir.path().join("vault"));
+        copy_dir(&samples.join("excel"), &dir.path().join("excel"));
         let cfg_path = dir.path().join("config.toml");
         std::fs::write(
             &cfg_path,
-            format!("data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"{vault}\"\noptions = {{ vault_name = \"Eng\" }}\n"),
+            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\" }\n[[sources]]\nid = \"excel\"\nadapter = \"excel\"\npath = \"excel\"\n",
         )
         .unwrap();
         let cfg = Config::load(&cfg_path).unwrap();
         let app = App::with_store(cfg, cfg_path, Arc::new(Store::open_in_memory().unwrap())).unwrap();
         app.indexer.run().unwrap();
         (Arc::new(app), dir)
+    }
+
+    async fn post(app: &Shared, uri: &str, form: &[(&str, &str)], origin: Option<&str>) -> (StatusCode, String, String) {
+        let body: Vec<String> =
+            form.iter().map(|(k, v)| format!("{}={}", ewm_core_api::url_encode(k), ewm_core_api::url_encode(v))).collect();
+        let mut req = Request::post(uri).header("content-type", "application/x-www-form-urlencoded").header("host", "ewm.test");
+        if let Some(o) = origin {
+            req = req.header("origin", o);
+        }
+        let res = router(app.clone()).oneshot(req.body(Body::from(body.join("&"))).unwrap()).await.unwrap();
+        let status = res.status();
+        let loc = res.headers().get("location").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        (status, loc, String::from_utf8_lossy(&body).into_owned())
     }
 
     async fn get(app: &Shared, uri: &str) -> (StatusCode, String) {
@@ -260,5 +383,118 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::SEE_OTHER);
         assert!(app.query().count(Some("doc")).unwrap() >= 8);
+    }
+
+    #[tokio::test]
+    async fn write_doc_new_and_edit_with_conflict() {
+        let (app, dir) = test_app();
+        let (s, b) = get(&app, "/a/doc-new?folder=Linux").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("name=\"prop_customer\"") && b.contains("value=\"Linux\""));
+
+        // 다른 사이트에서 보낸 요청은 거절
+        let (s, _, _) = post(&app, "/a/doc-new", &[("title", "x")], Some("https://evil.example")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        let form = [
+            ("folder", "Linux/새폴더"),
+            ("title", "멀티패스 점검: 절차"),
+            ("tags", "linux, storage"),
+            ("prop_customer", "가나다전자"),
+            ("date", "2026-12-15"),
+            ("body", "## 점검\n\n```bash\nmultipath -ll\n```"),
+        ];
+        let (s, loc, _) = post(&app, "/a/doc-new", &form, Some("https://ewm.test")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let path = dir.path().join("vault/Linux/새폴더/멀티패스 점검- 절차.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("customer: \"가나다전자\"") && text.contains("multipath -ll"));
+        // 바로 검색됨
+        let (_, b) = get(&app, &loc).await;
+        assert!(b.contains("멀티패스 점검: 절차"));
+        assert_eq!(crate::app::search(&app, "multipath -ll", Some("command"), 10).unwrap().len(), 2);
+
+        // 같은 제목은 거절
+        let (s, _, b) = post(&app, "/a/doc-new", &form, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("이미 있어요"));
+
+        // 고치기: 화면 → 다른 곳에서 바뀜 → 충돌 → 다시 저장
+        let uid = ewm_core_api::url_encode("doc:Linux/새폴더/멀티패스 점검- 절차.md");
+        let (_, b) = get(&app, &format!("/a/doc-edit?uid={uid}")).await;
+        let version = b.split("name=\"version\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        std::fs::write(&path, format!("{text}\n다른 PC에서 추가\n")).unwrap();
+        let uid_raw = "doc:Linux/새폴더/멀티패스 점검- 절차.md";
+        let (s, _, b) =
+            post(&app, "/a/doc-edit", &[("uid", uid_raw), ("version", &version), ("content", "덮어쓰기")], None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("다른 곳") && b.contains("다른 PC에서 추가"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("다른 PC에서 추가"));
+        let version2 = b.split("name=\"version\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let (s, _, _) =
+            post(&app, "/a/doc-edit", &[("uid", uid_raw), ("version", &version2), ("content", "# 합친 내용\n")], None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 합친 내용\n");
+        assert!(dir.path().join("data/backups/vault/Linux/새폴더").is_dir());
+    }
+
+    #[tokio::test]
+    async fn write_excel_rows() {
+        let (app, dir) = test_app();
+        let (_, b) = get(&app, "/p/t-device").await;
+        assert!(b.contains("DB서버 1호기") && b.contains("장비 추가"));
+        let (_, b) = get(&app, "/p/t-schedule").await;
+        assert!(b.contains("작업 일정"));
+
+        let (s, b) = get(&app, "/a/row-new?kind=device").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("name=\"c_시리얼\"") && b.contains("<option value=\"가나다전자\">"));
+
+        let (s, loc, _) = post(
+            &app,
+            "/a/row-new",
+            &[("_kind", "device"), ("c_고객사", "새고객"), ("c_장비명", "웹서버"), ("c_시리얼", "SN-NEW-001")],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::SEE_OTHER, "{loc}");
+        assert!(loc.contains("DEV-0005"));
+        let (_, b) = get(&app, &loc).await;
+        assert!(b.contains("SN-NEW-001") && b.contains("고치기"));
+        assert_eq!(crate::app::search(&app, "SN-NEW-001", None, 10).unwrap().len(), 1);
+
+        // Excel에서 열려 있으면(잠금 파일) 저장 거절, 입력값 유지
+        std::fs::write(dir.path().join("excel/~$장비.xlsx"), b"x").unwrap();
+        let (s, _, b) = post(&app, "/a/row-new", &[("_kind", "device"), ("c_장비명", "잠김")], None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("Excel에서 열려") && b.contains("value=\"잠김\""));
+        std::fs::remove_file(dir.path().join("excel/~$장비.xlsx")).unwrap();
+
+        // 고치기
+        let uid = "xlsx:excel:device#DEV-0005";
+        let (_, b) = get(&app, &format!("/a/row-edit?uid={}", ewm_core_api::url_encode(uid))).await;
+        assert!(b.contains("value=\"SN-NEW-001\""));
+        let orig = [("o_ID", "DEV-0005"), ("o_고객사", "새고객"), ("o_장비명", "웹서버"), ("o_시리얼", "SN-NEW-001")];
+        let mut form: Vec<(&str, &str)> = vec![("_uid", uid), ("c_고객사", "새고객"), ("c_장비명", "웹서버 2"), ("c_시리얼", "SN-NEW-001")];
+        form.extend(orig);
+        let (s, _, _) = post(&app, "/a/row-edit", &form, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(crate::app::search(&app, "웹서버 2", Some("device"), 10).unwrap()[0].record.title, "웹서버 2");
+        // 오래된 원래 값으로 다시 보내면 (그사이 바뀐 것) 충돌
+        let (s, _, b) = post(&app, "/a/row-edit", &form, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("이 행이 바뀌었어요"));
+
+        // 새 표 파일이 없으면 임시 양식으로 만든다
+        std::fs::remove_file(dir.path().join("excel/장애이력.xlsx")).unwrap();
+        app.indexer.run().unwrap();
+        let (_, b) = get(&app, "/a/row-new?kind=incident").await;
+        assert!(b.contains("임시 양식으로 만들어요"));
+        let (s, loc, _) = post(&app, "/a/row-new", &[("_kind", "incident"), ("c_제목", "첫 장애"), ("c_고객사", "가나다전자")], None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert!(loc.contains("INC-0001"));
+        // 같은 고객사로 다른 기록이 이어짐
+        let (_, b) = get(&app, &loc).await;
+        assert!(b.contains("같은 고객사") && b.contains("DB서버 1호기"));
     }
 }

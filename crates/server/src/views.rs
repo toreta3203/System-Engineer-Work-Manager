@@ -1,18 +1,21 @@
 //! 화면(HTML). 플러그인이 돌려준 화면 조각을 여기서 HTML로 바꾼다.
 
 use ewm_core::plugins::PluginState;
-use ewm_core_api::{relative_time, unix_now, url_encode, Block, Card, CardContent, Item, PageView, CORE_API_VERSION};
+use ewm_core_api::{
+    relative_time, unix_now, url_encode, Block, Card, CardContent, FieldKind, Form, Item, PageView, CORE_API_VERSION,
+};
 use maud::{html, Markup, PreEscaped, DOCTYPE};
 
 use crate::app::{App, SearchParams};
 use crate::markdown;
 
-/// 2차 이후에 붙을 메뉴 (확정된 메뉴 7개 중 아직 없는 것).
-const PLANNED_MENUS: &[(&str, &str)] = &[("장비", "2차"), ("작업 일정", "2차"), ("장애 이력", "2차")];
-
 const ICON_HOME: &str = "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z";
 const ICON_SEARCH: &str = "M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.8 4.8-1.4 1.4-4.8-4.8A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z";
 const ICON_DOC: &str = "M6 2h8l6 6v14H6zm7 1.5V9h5.5M9 13h8M9 17h8";
+const ICON_SERVER: &str = "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01";
+const ICON_CAL: &str = "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5";
+const ICON_ALERT: &str = "M12 3 2 20h20zM12 10v5M12 18h.01";
+const ICON_MORE: &str = "M4 6h16M4 12h16M4 18h16";
 const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
 
 fn icon(d: &str) -> Markup {
@@ -24,6 +27,9 @@ fn icon_for(path: &str) -> &'static str {
         "/" => ICON_HOME,
         "/search" => ICON_SEARCH,
         "/settings" => ICON_GEAR,
+        "/p/t-device" => ICON_SERVER,
+        "/p/t-schedule" => ICON_CAL,
+        "/p/t-incident" => ICON_ALERT,
         _ => ICON_DOC,
     }
 }
@@ -80,9 +86,6 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                         @for n in &nav {
                             a.navlink.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
                         }
-                        @for (t, badge) in PLANNED_MENUS {
-                            span.navlink.planned title="다음 단계에서 추가됩니다" { (icon(ICON_DOC)) span { (t) } em { (badge) } }
-                        }
                         a.navlink.on[settings_active] href="/settings" { (icon(ICON_GEAR)) span { "설정" } }
                     }
                     main {
@@ -94,7 +97,7 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                     @for n in nav.iter().filter(|n| n.mobile) {
                         a.tab.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
                     }
-                    a.tab.on[settings_active] href="/settings" { (icon(ICON_GEAR)) span { "설정" } }
+                    a.tab.on[current == "/menu" || settings_active] href="/menu" { (icon(ICON_MORE)) span { "더보기" } }
                 }
                 script src="/static/app.js" defer {}
             }
@@ -169,6 +172,47 @@ fn block(b: &Block) -> Markup {
         Block::Properties(props) => html! {
             dl.props { @for (k, v) in props { dt { (k) } dd { (v) } } }
         },
+        Block::Notice { tone, text } => html! { div.notice class=(format!("tone-{tone}")) { (text) } },
+        Block::Form(f) => form(f),
+    }
+}
+
+fn form(f: &Form) -> Markup {
+    html! {
+        form.form method="post" action=(f.action) accept-charset="utf-8" {
+            @for fd in &f.fields {
+                @if fd.kind == FieldKind::Hidden {
+                    input type="hidden" name=(fd.name) value=(fd.value);
+                } @else {
+                    label.field {
+                        span.label { (fd.label) @if fd.required { em.req { " *" } } }
+                        @match &fd.kind {
+                            FieldKind::Text => input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                                placeholder=[fd.placeholder.as_deref()] autocomplete="off";,
+                            FieldKind::Date => input type="date" name=(fd.name) value=(fd.value) required[fd.required] data-today[fd.name == "date"];,
+                            FieldKind::TextArea(rows) => textarea name=(fd.name) rows=(rows) required[fd.required]
+                                placeholder=[fd.placeholder.as_deref()] { (fd.value) },
+                            FieldKind::Code(rows) => textarea.code name=(fd.name) rows=(rows) required[fd.required]
+                                spellcheck="false" autocapitalize="off" autocorrect="off" { (fd.value) },
+                            FieldKind::Suggest(opts) => {
+                                input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                                    placeholder=[fd.placeholder.as_deref()] list=(format!("dl-{}", fd.name)) autocomplete="off";
+                                datalist id=(format!("dl-{}", fd.name)) { @for o in opts { option value=(o) {} } }
+                            },
+                            FieldKind::Select(opts) => select name=(fd.name) required[fd.required] {
+                                @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
+                            },
+                            FieldKind::Hidden => {},
+                        }
+                        @if let Some(h) = &fd.help { span.help { (h) } }
+                    }
+                }
+            }
+            div.actions.form-actions {
+                button.btn type="submit" { (f.submit) }
+                @if let Some(c) = &f.cancel { a.btn.secondary href=(c) { "취소" } }
+            }
+        }
     }
 }
 
@@ -222,25 +266,6 @@ pub fn dashboard(app: &App) -> String {
         cards.push(c);
     }
     cards.push(index_card(app));
-    cards.push(Card {
-        title: "다음 단계".into(),
-        content: CardContent::List(vec![
-            Item {
-                title: "작성 기능".into(),
-                subtitle: Some("기술 문서 작성, 고객사 추가".into()),
-                href: None,
-                badge: Some("1차 다음".into()),
-            },
-            Item {
-                title: "장비 · 작업 일정 · 장애 이력".into(),
-                subtitle: Some("Excel 양식이 정해지면 연결".into()),
-                href: None,
-                badge: Some("2차".into()),
-            },
-        ]),
-        href: None,
-        tone: None,
-    });
     let body = html! {
         (search_form("", "", false))
         div.grid { @for c in &cards { (card(c)) } }
@@ -351,15 +376,18 @@ fn search_help() -> Markup {
     }
 }
 
-pub fn plugin_page(app: &App, page: &str, view: Result<PageView, String>) -> String {
+pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<PageView, String>) -> String {
     let current = app
         .registry
         .menus
         .iter()
         .find(|m| m.path == format!("/p/{page}"))
         .map(|m| m.path.clone())
-        // 문서·명령어 상세는 기술 문서 메뉴에 속한다.
-        .unwrap_or_else(|| "/p/docs".into());
+        .unwrap_or_else(|| match (page, row_kind) {
+            // 표의 행은 그 표 메뉴에, 문서·명령어 상세는 기술 문서 메뉴에 속한다.
+            ("row", Some(k)) => format!("/p/t-{k}"),
+            _ => "/p/docs".into(),
+        });
     match view {
         Ok(v) => {
             let body = html! { @for b in &v.blocks { (block(b)) } };
@@ -367,6 +395,27 @@ pub fn plugin_page(app: &App, page: &str, view: Result<PageView, String>) -> Str
         }
         Err(e) => layout(app, &current, "오류", html! { p.error { (e) } }),
     }
+}
+
+pub fn action_page(app: &App, view: Result<PageView, String>) -> String {
+    match view {
+        Ok(v) => {
+            let body = html! { @for b in &v.blocks { (block(b)) } };
+            layout(app, "", &v.title, body)
+        }
+        Err(e) => layout(app, "", "오류", html! { p.error { (e) } }),
+    }
+}
+
+/// 휴대폰용 전체 메뉴.
+pub fn menu(app: &App) -> String {
+    let mut list: Vec<Item> = nav_items(app)
+        .into_iter()
+        .map(|n| Item { title: n.title, subtitle: None, href: Some(n.path), badge: None })
+        .collect();
+    list.push(Item { title: "새 기술 문서".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/doc-new".into()), badge: None });
+    list.push(Item { title: "설정".into(), subtitle: None, href: Some("/settings".into()), badge: None });
+    layout(app, "/menu", "메뉴", items(&list))
 }
 
 pub fn not_found(app: &App) -> String {

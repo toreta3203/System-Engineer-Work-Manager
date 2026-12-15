@@ -4,7 +4,10 @@ members = [
     "crates/core-api",
     "crates/core",
     "crates/adapter-obsidian",
+    "crates/adapter-excel",
     "crates/plugin-knowledge",
+    "crates/plugin-authoring",
+    "crates/plugin-tables",
     "crates/server",
 ]
 
@@ -17,7 +20,11 @@ license = "UNLICENSED"
 ewm-core-api = { path = "crates/core-api" }
 ewm-core = { path = "crates/core" }
 ewm-adapter-obsidian = { path = "crates/adapter-obsidian" }
+ewm-adapter-excel = { path = "crates/adapter-excel" }
+umya-spreadsheet = "2"
 ewm-plugin-knowledge = { path = "crates/plugin-knowledge" }
+ewm-plugin-authoring = { path = "crates/plugin-authoring" }
+ewm-plugin-tables = { path = "crates/plugin-tables" }
 anyhow = "1"
 thiserror = "1"
 serde = { version = "1", features = ["derive"] }

@@ -200,7 +200,9 @@ fn insert_record(tx: &Connection, r: &Record) -> rusqlite::Result<()> {
         ],
     )?;
     // 필드 값도 검색되도록 색인 본문 뒤에 붙인다 (예: vendor=HPE, version=9.6).
-    let field_text: String = r.fields.values().map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+    // `_` 로 시작하는 필드는 내부용이라 검색 대상에서 뺀다.
+    let field_text: String =
+        r.fields.iter().filter(|(k, _)| !k.starts_with('_')).map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" ");
     tx.execute(
         "INSERT INTO records_fts(uid, kind, title, body, tags) VALUES(?1, ?2, ?3, ?4, ?5)",
         params![r.uid, r.kind, r.title, format!("{}\n{}", r.body, field_text), r.tags.join(" ")],
@@ -262,7 +264,10 @@ pub fn parse_query(q: &str) -> ParsedQuery {
                         continue;
                     }
                     _ if k.chars().all(|c| c.is_alphanumeric() || c == '_') && !k.chars().all(|c| c.is_ascii_digit()) => {
-                        p.fields.push((k, v.to_string()));
+                        let v = v.trim_matches('"');
+                        if !v.is_empty() {
+                            p.fields.push((k, v.to_string()));
+                        }
                         continue;
                     }
                     _ => {}
@@ -699,6 +704,8 @@ mod tests {
         assert_eq!(p.kind.as_deref(), Some("doc"));
         assert_eq!(p.tags, vec!["grub"]);
         assert_eq!(p.fields, vec![("vendor".into(), "HPE".into())]);
+        let p2 = parse_query("customer:\"가나다 전자\" 고객사:라마바");
+        assert_eq!(p2.fields, vec![("customer".into(), "가나다 전자".into()), ("고객사".into(), "라마바".into())]);
         assert_eq!(p.long_terms, vec!["업데이트", "two words"]);
         assert_eq!(p.short_terms, vec!["커널", "OS"]);
         // 시간처럼 생긴 값은 필드 조건이 아니라 검색어

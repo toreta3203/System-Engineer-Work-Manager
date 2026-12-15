@@ -69,6 +69,7 @@ fn merge(dst: &mut Registry, src: Registry) {
     dst.pages.extend(src.pages);
     dst.kinds.extend(src.kinds);
     dst.adapter_factories.extend(src.adapter_factories);
+    dst.actions.extend(src.actions);
 }
 
 #[cfg(test)]

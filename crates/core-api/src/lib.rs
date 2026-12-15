@@ -10,7 +10,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// 현재 코어 API 버전 (major, minor).
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 0 };
+/// - 1.1: 원본 쓰기(`SourceWriter`), 입력 화면(`ActionProvider`, `Block::Form`, `Block::Notice`) 추가
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 1 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -209,6 +210,75 @@ pub enum Block {
     /// (버튼 이름, 링크)
     Actions(Vec<(String, String)>),
     Properties(Vec<(String, String)>),
+    /// 입력 양식 (1.1)
+    Form(Form),
+    /// 알림 상자 (1.1). tone: "ok", "warning", "critical"
+    Notice { tone: String, text: String },
+}
+
+/// 입력 양식. 화면에서 `POST <action>` 으로 보낸다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Form {
+    pub action: String,
+    pub fields: Vec<FormField>,
+    pub submit: String,
+    /// 취소 버튼 링크
+    pub cancel: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormField {
+    pub name: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub value: String,
+    pub required: bool,
+    pub help: Option<String>,
+    pub placeholder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldKind {
+    Text,
+    Date,
+    /// 여러 줄. 숫자는 줄 수.
+    TextArea(u32),
+    /// 고정 폭 글꼴의 여러 줄 (Markdown, 명령어)
+    Code(u32),
+    /// 보기 목록에서 고르거나 직접 입력
+    Suggest(Vec<String>),
+    Select(Vec<(String, String)>),
+    Hidden,
+}
+
+impl FormField {
+    pub fn new(name: &str, label: &str, kind: FieldKind) -> Self {
+        Self {
+            name: name.into(),
+            label: label.into(),
+            kind,
+            value: String::new(),
+            required: false,
+            help: None,
+            placeholder: None,
+        }
+    }
+    pub fn value(mut self, v: impl Into<String>) -> Self {
+        self.value = v.into();
+        self
+    }
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+    pub fn help(mut self, h: impl Into<String>) -> Self {
+        self.help = Some(h.into());
+        self
+    }
+    pub fn placeholder(mut self, p: impl Into<String>) -> Self {
+        self.placeholder = Some(p.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -225,6 +295,75 @@ pub trait DashboardCardProvider: Send + Sync {
 
 pub trait PageProvider: Send + Sync {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError>;
+}
+
+// ---------------------------------------------------------------------------
+// 원본 쓰기 (1.1)
+// ---------------------------------------------------------------------------
+
+/// 파일 버전. 읽을 때 받은 값을 쓸 때 돌려주면, 그사이 다른 곳에서 바뀐 경우 쓰기를 거절한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersion(pub String);
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("원본을 찾을 수 없음: {0}")]
+    NoSource(String),
+    #[error("허용되지 않는 경로: {0}")]
+    BadPath(String),
+    #[error("이미 같은 이름의 파일이 있음: {0}")]
+    AlreadyExists(String),
+    #[error("파일이 없음: {0}")]
+    NotFound(String),
+    #[error("그사이 다른 곳에서 파일이 바뀌었음: {0}")]
+    Conflict(String),
+    #[error("다른 곳에서 파일을 열고 있음 (Excel 등): {0}")]
+    Locked(String),
+    #[error("쓰기 실패: {0}")]
+    Io(String),
+}
+
+/// 원본 정보 (쓰기용).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WritableSource {
+    pub id: String,
+    pub adapter: String,
+    pub options: BTreeMap<String, String>,
+}
+
+/// 플러그인이 원본 파일을 쓰는 유일한 통로. 코어가 경로 검사, 백업, 충돌 확인, 기록을 맡는다.
+pub trait SourceWriter: Send + Sync {
+    fn sources(&self) -> Vec<WritableSource>;
+    /// 원본 안의 폴더 목록 (숨김 폴더 제외, `/` 구분).
+    fn folders(&self, source_id: &str) -> Result<Vec<String>, WriteError>;
+    fn exists(&self, source_id: &str, rel_path: &str) -> Result<bool, WriteError>;
+    fn read(&self, source_id: &str, rel_path: &str) -> Result<(Vec<u8>, FileVersion), WriteError>;
+    /// `expected = None` 이면 새 파일 만들기(있으면 거절), `Some` 이면 그 버전일 때만 덮어쓰기(덮어쓰기 전 백업).
+    fn write(
+        &self,
+        source_id: &str,
+        rel_path: &str,
+        content: &[u8],
+        expected: Option<&FileVersion>,
+    ) -> Result<FileVersion, WriteError>;
+}
+
+pub struct ActionCtx<'a> {
+    pub query: &'a dyn Query,
+    pub writer: &'a dyn SourceWriter,
+}
+
+pub enum ActionResult {
+    /// 저장 성공. 색인을 바로 갱신한 뒤 이 주소로 보낸다.
+    Saved { redirect: String },
+    /// 입력 오류나 충돌. 이 화면을 다시 보여준다.
+    Page(PageView),
+}
+
+/// 입력 화면 (`/a/<id>`). GET 은 `render`, POST 는 `submit`.
+pub trait ActionProvider: Send + Sync {
+    fn render(&self, ctx: &ActionCtx, params: &Params) -> Result<PageView, QueryError>;
+    fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +406,8 @@ pub struct Registry {
     pub pages: BTreeMap<String, Box<dyn PageProvider>>,
     pub kinds: Vec<KindInfo>,
     pub adapter_factories: Vec<Box<dyn AdapterFactory>>,
+    /// 입력 화면 (1.1)
+    pub actions: BTreeMap<String, Box<dyn ActionProvider>>,
 }
 
 impl Registry {
@@ -284,6 +425,9 @@ impl Registry {
     }
     pub fn add_adapter_factory(&mut self, f: Box<dyn AdapterFactory>) {
         self.adapter_factories.push(f);
+    }
+    pub fn add_action(&mut self, id: impl Into<String>, a: Box<dyn ActionProvider>) {
+        self.actions.insert(id.into(), a);
     }
     pub fn kind(&self, kind: &str) -> Option<&KindInfo> {
         self.kinds.iter().find(|k| k.kind == kind)

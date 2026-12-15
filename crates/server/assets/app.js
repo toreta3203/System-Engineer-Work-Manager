@@ -44,6 +44,21 @@
   }
   addCopyButtons(document);
 
+  // 날짜 칸이 비어 있으면 오늘(이 기기 기준)로 채운다.
+  document.querySelectorAll('input[type="date"][data-today]').forEach(function (el) {
+    if (el.value) return;
+    var d = new Date();
+    el.value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  });
+
+  // 저장 버튼 두 번 누름 방지
+  document.querySelectorAll("form.form").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      var b = f.querySelector('button[type="submit"]');
+      if (b) { setTimeout(function () { b.disabled = true; b.textContent = "저장 중…"; }, 0); }
+    });
+  });
+
   // --- 실시간 검색 (통합 검색 화면)
   var results = document.getElementById("results");
   var input = document.getElementById("q");

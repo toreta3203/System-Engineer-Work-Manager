@@ -1,0 +1,10 @@
+[package]
+name = "ewm-plugin-tables"
+description = "Excel 표 플러그인: 장비, 작업 일정, 장애 이력 메뉴와 행 추가·고치기"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true
+ewm-adapter-excel.workspace = true
