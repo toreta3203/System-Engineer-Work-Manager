@@ -51,6 +51,28 @@
     el.value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   });
 
+  // 대시보드 카드 숨기기 (이 기기에 기억)
+  document.querySelectorAll(".card[data-card]").forEach(function (card) {
+    var btn = card.querySelector(".fold");
+    if (!btn) return;
+    var key = "ewm.fold." + card.getAttribute("data-card");
+    function apply(folded) {
+      card.classList.toggle("folded", folded);
+      btn.textContent = folded ? "보이기" : "숨기기";
+      btn.setAttribute("aria-expanded", folded ? "false" : "true");
+    }
+    var saved = false;
+    try { saved = localStorage.getItem(key) === "1"; } catch (e) {}
+    apply(saved);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var f = !card.classList.contains("folded");
+      apply(f);
+      try { localStorage.setItem(key, f ? "1" : "0"); } catch (e) {}
+    });
+  });
+
   // 저장 버튼 두 번 누름 방지
   document.querySelectorAll("form.form").forEach(function (f) {
     f.addEventListener("submit", function () {

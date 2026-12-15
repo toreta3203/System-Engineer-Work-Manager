@@ -139,8 +139,14 @@ fn card(c: &Card) -> Markup {
     let tone = c.tone.clone().unwrap_or_default();
     // 목록이 2개 이상이면 2칸, 나머지는 1칸. 칸 폭은 모두 같다.
     let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2);
+    let collapsible = matches!(&c.content, CardContent::List(_)) || c.title.starts_with("다음 주");
     let inner = html! {
-        h2.card-title { (c.title) }
+        div.card-head {
+            h2.card-title { (c.title) }
+            @if collapsible {
+                button.fold type="button" aria-expanded="true" title="숨기기 / 보이기" { "숨기기" }
+            }
+        }
         @match &c.content {
             CardContent::Stat { value, label } => div.stat { strong { (value) } span { (label) } },
             CardContent::List(list) => (items(list)),
@@ -148,7 +154,7 @@ fn card(c: &Card) -> Markup {
         }
     };
     html! {
-        section.card.wide[wide] class=(format!("tone-{tone}")) {
+        section.card.wide[wide] class=(format!("tone-{tone}")) data-card=(card_key(&c.title)) {
             @if let (Some(h), CardContent::Stat { .. }) = (&c.href, &c.content) {
                 a.cardlink href=(h) { (inner) }
             } @else {
@@ -157,6 +163,11 @@ fn card(c: &Card) -> Markup {
             }
         }
     }
+}
+
+/// 카드 숨김 상태를 기억할 이름 (제목의 앞부분, 숫자 제외).
+fn card_key(title: &str) -> String {
+    title.split('·').next().unwrap_or(title).trim().chars().filter(|c| !c.is_ascii_digit()).collect::<String>().trim().to_string()
 }
 
 fn block(b: &Block) -> Markup {
@@ -424,7 +435,7 @@ pub fn not_found(app: &App) -> String {
     layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
 }
 
-pub fn settings(app: &App) -> String {
+pub fn settings(app: &App, cal_msg: Option<&str>) -> String {
     let st = app.indexer.status();
     let now = unix_now();
     let body = html! {
@@ -450,6 +461,53 @@ pub fn settings(app: &App) -> String {
                                 }
                             }
                             td { (ss.map(|x| x.files).unwrap_or(0)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        @if !app.calendars.ids().is_empty() {
+            h2.section #calendar { "구글 캘린더 (작업 일정)" }
+            @if let Some(m) = cal_msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+            @for id in app.calendars.ids() {
+                @let st = app.calendars.status(&id);
+                @let url = app.calendars.url(&id);
+                div.form {
+                    dl.props {
+                        dt { "연결" }
+                        dd {
+                            @if let Some(u) = &url {
+                                span.ok { "연결됨" } " " span.path { (crate::calendar::mask(u)) }
+                            } @else {
+                                span.muted { "주소 없음" }
+                            }
+                        }
+                        dt { "마지막 가져오기" }
+                        dd { @match st.last_ok { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
+                        @if let Some(e) = &st.error { dt { "오류" } dd.bad { (e) } }
+                        dt { "일정" } dd { (app.query().count(Some("schedule")).unwrap_or(0)) "개 (반복 일정은 날짜마다)" }
+                    }
+                    form method="post" action="/settings/calendar" {
+                        input type="hidden" name="id" value=(id);
+                        input type="hidden" name="op" value="save";
+                        label.field {
+                            span.label { "iCal 형식의 비공개 주소" }
+                            input type="password" name="url" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" autocomplete="off" required;
+                            span.help { "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장돼요." }
+                        }
+                        div.actions { button.btn type="submit" { "저장하고 가져오기" } }
+                    }
+                    @if url.is_some() {
+                        div.actions {
+                            form method="post" action="/settings/calendar" {
+                                input type="hidden" name="id" value=(id); input type="hidden" name="op" value="fetch";
+                                button.btn.secondary type="submit" { "지금 가져오기" }
+                            }
+                            form method="post" action="/settings/calendar" onsubmit="return confirm('캘린더 연결을 끊을까요? 저장된 주소를 지웁니다.')" {
+                                input type="hidden" name="id" value=(id); input type="hidden" name="op" value="remove";
+                                button.btn.secondary type="submit" { "연결 끊기" }
+                            }
                         }
                     }
                 }

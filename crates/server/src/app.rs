@@ -18,6 +18,7 @@ use axum::http::HeaderMap;
 use ewm_core_api::{ActionCtx, ActionResult, Plugin, Query, Registry, SearchRequest};
 use serde::Deserialize;
 
+use crate::calendar::Calendars;
 use crate::views;
 
 pub struct App {
@@ -28,6 +29,7 @@ pub struct App {
     pub registry: Registry,
     pub plugins: Vec<PluginStatus>,
     pub writer: FsWriter,
+    pub calendars: Calendars,
 }
 
 pub type Shared = Arc<App>;
@@ -55,7 +57,8 @@ impl App {
         let bus = EventBus::default();
         let indexer = Indexer::new(&cfg.sources, &registry.adapter_factories, store.clone(), bus);
         let writer = FsWriter::new(&cfg.sources, &cfg.data_dir);
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer })
+        let calendars = Calendars::new(&cfg);
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -73,6 +76,7 @@ pub fn router(app: Shared) -> Router {
         .route("/menu", get(|State(app): State<Shared>| async move { Html(blocking(&app, views::menu).await) }))
         .route("/settings", get(settings))
         .route("/settings/reindex", post(reindex))
+        .route("/settings/calendar", post(calendar_settings))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
@@ -140,12 +144,12 @@ async fn plugin_page(
             Ok(Err(e)) => Err(e.to_string()),
             Err(_) => Err("플러그인 화면을 만드는 중 오류가 났습니다.".to_string()),
         };
-        let row_kind = params
-            .get("uid")
-            .and_then(|u| u.strip_prefix("xlsx:"))
-            .and_then(|r| r.split(':').nth(1))
-            .and_then(|r| r.split('#').next())
-            .map(String::from);
+        let row_kind = params.get("uid").and_then(|u| {
+            if u.starts_with("cal:") {
+                return Some("schedule".to_string());
+            }
+            u.strip_prefix("xlsx:")?.split(':').nth(1)?.split('#').next().map(String::from)
+        });
         Some(views::plugin_page(a, &page, row_kind.as_deref(), view))
     })
     .await;
@@ -232,8 +236,9 @@ async fn action_submit(
     }
 }
 
-async fn settings(State(app): State<Shared>) -> Html<String> {
-    Html(blocking(&app, views::settings).await)
+async fn settings(State(app): State<Shared>, Q(p): Q<BTreeMap<String, String>>) -> Html<String> {
+    let msg = p.get("cal").cloned();
+    Html(blocking(&app, move |a| views::settings(a, msg.as_deref())).await)
 }
 
 #[derive(Deserialize)]
@@ -252,6 +257,43 @@ async fn reindex(State(app): State<Shared>, Form(f): Form<ReindexForm>) -> Redir
     })
     .await;
     Redirect::to("/settings")
+}
+
+#[derive(Deserialize)]
+struct CalendarForm {
+    id: String,
+    #[serde(default)]
+    url: String,
+    /// save, fetch, remove
+    op: String,
+}
+
+async fn calendar_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<CalendarForm>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let msg = blocking(&app, move |a| {
+        let r = match f.op.as_str() {
+            "save" => a.calendars.set_url(&f.id, Some(&f.url)).map(|_| {
+                a.calendars.fetch(&f.id);
+                "저장했어요".to_string()
+            }),
+            "remove" => a.calendars.set_url(&f.id, None).map(|_| "연결을 끊었어요".to_string()),
+            _ => {
+                a.calendars.fetch(&f.id);
+                Ok("가져왔어요".to_string())
+            }
+        };
+        if let Err(e) = a.indexer.run() {
+            tracing::error!("색인 실패: {e:#}");
+        }
+        match r {
+            Ok(m) => m,
+            Err(e) => format!("오류: {e}"),
+        }
+    })
+    .await;
+    Redirect::to(&format!("/settings?cal={}#calendar", ewm_core_api::url_encode(&msg))).into_response()
 }
 
 /// 검색 (명령줄 도구와 화면이 같이 쓴다).
@@ -288,10 +330,11 @@ mod tests {
         let samples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples"));
         copy_dir(&samples.join("vault"), &dir.path().join("vault"));
         copy_dir(&samples.join("excel"), &dir.path().join("excel"));
+        copy_dir(&samples.join("calendar"), &dir.path().join("calendar"));
         let cfg_path = dir.path().join("config.toml");
         std::fs::write(
             &cfg_path,
-            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\" }\n[[sources]]\nid = \"excel\"\nadapter = \"excel\"\npath = \"excel\"\n",
+            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\" }\n[[sources]]\nid = \"excel\"\nadapter = \"excel\"\npath = \"excel\"\n[[sources]]\nid = \"calendar\"\nadapter = \"ical\"\npath = \"calendar\"\n",
         )
         .unwrap();
         let cfg = Config::load(&cfg_path).unwrap();
@@ -496,5 +539,24 @@ mod tests {
         // 같은 고객사로 다른 기록이 이어짐
         let (_, b) = get(&app, &loc).await;
         assert!(b.contains("같은 고객사") && b.contains("DB서버 1호기"));
+    }
+
+    #[tokio::test]
+    async fn calendar_schedule_and_dashboard() {
+        let (app, _dir) = test_app();
+        let (_, b) = get(&app, "/p/t-schedule").await;
+        assert!(b.contains("주간 장비 점검") && b.contains("구글 캘린더에서 추가"));
+        let hits = crate::app::search(&app, "customer:가나다전자", Some("schedule"), 50).unwrap();
+        assert!(hits.iter().any(|h| h.record.title == "DB서버 정기 패치"));
+        let (_, b) = get(&app, "/").await;
+        assert!(b.contains("다음 주 작업") && b.contains("class=\"fold\""));
+        let (_, b) = get(&app, "/settings").await;
+        assert!(b.contains("구글 캘린더 (작업 일정)") && b.contains("주소 없음"));
+        // 주소 저장: https 가 아니면 거절
+        assert!(app.calendars.set_url("calendar", Some("http://x")).is_err());
+        app.calendars.set_url("calendar", Some("https://example.invalid/basic.ics")).unwrap();
+        assert!(app.calendars.url("calendar").is_some());
+        app.calendars.set_url("calendar", None).unwrap();
+        assert!(app.calendars.url("calendar").is_none());
     }
 }

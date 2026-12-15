@@ -1,4 +1,4 @@
-//! Excel 표 어댑터.
+//! Excel 표 어댑터 (장비, 장애 이력). 작업 일정은 구글 캘린더(iCal 어댑터)에서 읽는다.
 //!
 //! 표 하나 = Excel 파일 하나의 시트 하나. 1행은 열 이름(머리글), 2행부터 데이터.
 //! **열 구성은 파일의 머리글이 정한다.** 실제 양식이 정해지면 머리글만 바꾸면 되고, 프로그램은 그대로 둔다.
@@ -50,18 +50,6 @@ pub fn builtin_tables() -> Vec<TableDef> {
             title_cols: cols(&["장비명", "모델", "시리얼"]),
             default_columns: cols(&["ID", "고객사", "장비명", "제조사", "모델", "시리얼", "설치일", "위치", "유지보수 만료", "비고"]),
             date_col: Some("설치일".into()),
-            customer_col: "고객사".into(),
-            id_col: "ID".into(),
-        },
-        TableDef {
-            kind: "schedule".into(),
-            label: "작업 일정".into(),
-            file: "작업일정.xlsx".into(),
-            sheet: "작업일정".into(),
-            id_prefix: "SCH".into(),
-            title_cols: cols(&["작업명"]),
-            default_columns: cols(&["ID", "날짜", "시간", "고객사", "작업명", "대상 장비", "담당", "상태", "비고"]),
-            date_col: Some("날짜".into()),
             customer_col: "고객사".into(),
             id_col: "ID".into(),
         },

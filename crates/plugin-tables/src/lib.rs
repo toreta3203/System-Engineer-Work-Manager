@@ -16,8 +16,43 @@ pub struct TablesPlugin;
 
 pub const ID: &str = "tables";
 
+/// 작업 일정은 구글 캘린더에서 읽는다 (읽기 전용).
+fn schedule_def() -> TableDef {
+    TableDef {
+        kind: "schedule".into(),
+        label: "작업 일정".into(),
+        file: String::new(),
+        sheet: String::new(),
+        id_prefix: String::new(),
+        title_cols: vec![],
+        default_columns: vec![],
+        date_col: Some("날짜".into()),
+        customer_col: "고객사".into(),
+        id_col: String::new(),
+    }
+}
+
+fn is_calendar(kind: &str) -> bool {
+    kind == "schedule"
+}
+
+pub const GCAL_NEW: &str = "https://calendar.google.com/calendar/r/eventedit";
+
+fn gcal_day(date: &str) -> String {
+    let p: Vec<&str> = date.split('-').collect();
+    if p.len() == 3 {
+        format!("https://calendar.google.com/calendar/r/day/{}/{}/{}", p[0], p[1].trim_start_matches('0'), p[2].trim_start_matches('0'))
+    } else {
+        "https://calendar.google.com/calendar/r".into()
+    }
+}
+
+/// 메뉴 순서: 장비, 작업 일정, 장애 이력
 fn defs() -> Vec<TableDef> {
-    xl::builtin_tables()
+    let mut v = xl::builtin_tables();
+    let pos = v.iter().position(|d| d.kind == "incident").unwrap_or(v.len());
+    v.insert(pos, schedule_def());
+    v
 }
 
 /// 실제 표 정의 (원본 설정 반영).
@@ -41,6 +76,7 @@ impl Plugin for TablesPlugin {
 
     fn register(&self, reg: &mut Registry) {
         reg.add_adapter_factory(Box::new(xl::ExcelFactory));
+        reg.add_adapter_factory(Box::new(ewm_adapter_ical::IcalFactory));
         for (i, d) in defs().into_iter().enumerate() {
             reg.add_menu(MenuItem {
                 title: d.label.clone(),
@@ -61,6 +97,7 @@ impl Plugin for TablesPlugin {
         reg.add_action("row-edit", Box::new(RowEdit));
         reg.add_dashboard_card(12, Box::new(DeviceCountCard));
         reg.add_dashboard_card(20, Box::new(UpcomingCard));
+        reg.add_dashboard_card(21, Box::new(NextWeekCard));
         reg.add_dashboard_card(31, Box::new(RecentIncidentCard));
     }
 }
@@ -77,11 +114,37 @@ fn notice(tone: &str, text: impl Into<String>) -> Block {
     Block::Notice { tone: tone.into(), text: text.into() }
 }
 
-/// 오늘 날짜 (YYYY-MM-DD). 한국 시간(UTC+9) 기준.
-pub fn today() -> String {
-    let days = (unix_now() + 9 * 3600).div_euclid(86_400);
+fn today_days() -> i64 {
+    (unix_now() + 9 * 3600).div_euclid(86_400)
+}
+
+fn ymd(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 오늘 날짜 (YYYY-MM-DD). 한국 시간(UTC+9) 기준.
+pub fn today() -> String {
+    ymd(today_days())
+}
+
+/// 다음 주 월요일~일요일 (YYYY-MM-DD, YYYY-MM-DD)
+pub fn next_week(today: i64) -> (String, String) {
+    let weekday = (today + 3).rem_euclid(7); // 0=월
+    let monday = today - weekday + 7;
+    (ymd(monday), ymd(monday + 6))
+}
+
+const WEEKDAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
+
+/// 2026-12-21 → 12/21(월)
+fn short_date(date: &str) -> String {
+    let p: Vec<i64> = date.split('-').filter_map(|x| x.parse().ok()).collect();
+    if p.len() != 3 {
+        return date.to_string();
+    }
+    let days = ewm_adapter_ical::days_from_civil(p[0], p[1] as u32, p[2] as u32);
+    format!("{}/{}({})", p[1], p[2], WEEKDAYS[(days + 3).rem_euclid(7) as usize])
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -113,7 +176,7 @@ pub fn norm_date(s: &str) -> String {
 fn subtitle(def: &TableDef, f: &BTreeMap<String, String>) -> String {
     let keys: &[&str] = match def.kind.as_str() {
         "device" => &["고객사", "모델", "시리얼"],
-        "schedule" => &["날짜", "시간", "고객사", "담당"],
+        "schedule" => &["날짜", "시간", "고객사", "장소"],
         "incident" => &["발생일", "고객사", "장비 시리얼"],
         _ => &["고객사"],
     };
@@ -164,10 +227,17 @@ impl PageProvider for ListPage {
         let def = def_of(&self.kind).ok_or_else(|| QueryError("표 정의 없음".into()))?;
         let customer = params.get("customer").cloned().unwrap_or_default();
         let mut rows = rows_of(q, &def.kind)?;
-        let mut blocks = vec![Block::Actions(vec![
-            (format!("{} 추가", def.label), format!("/a/row-new?kind={}", def.kind)),
-            ("검색".into(), format!("/search?kind={}", def.kind)),
-        ])];
+        let add = if is_calendar(&def.kind) {
+            ("구글 캘린더에서 추가".to_string(), GCAL_NEW.to_string())
+        } else {
+            (format!("{} 추가", def.label), format!("/a/row-new?kind={}", def.kind))
+        };
+        let mut blocks = vec![Block::Actions(vec![add, ("검색".into(), format!("/search?kind={}", def.kind))])];
+        if is_calendar(&def.kind) {
+            blocks.push(Block::Text(
+                "구글 캘린더 일정을 10분마다 가져와요. 제목을 '[고객사] 작업명'으로 쓰면 고객사로 이어져요.".into(),
+            ));
+        }
 
         let mut customers: BTreeMap<String, usize> = BTreeMap::new();
         for r in &rows {
@@ -197,7 +267,11 @@ impl PageProvider for ListPage {
             past.sort_by_key(|r| std::cmp::Reverse(date(r)));
             blocks.push(Block::Heading(format!("다가오는 일정 {}개", up.len())));
             if up.is_empty() {
-                blocks.push(Block::Text("예정된 작업이 없습니다.".into()));
+                blocks.push(Block::Text(if past.is_empty() {
+                    "일정이 없어요. 구글 캘린더를 아직 연결하지 않았다면 설정에서 캘린더 주소를 넣어 주세요.".into()
+                } else {
+                    "예정된 작업이 없습니다.".into()
+                }));
             } else {
                 blocks.push(Block::Items(up.iter().map(|r| item(&def, r)).collect()));
             }
@@ -237,16 +311,22 @@ impl PageProvider for RowPage {
         };
         let def = def_of(&rec.kind);
         let label = def.as_ref().map(|d| d.label.clone()).unwrap_or_else(|| rec.kind.clone());
-        let mut blocks = vec![Block::Actions(vec![
-            ("고치기".into(), format!("/a/row-edit?uid={}", url_encode(&uid))),
-            (format!("{label} 목록"), format!("/p/t-{}", rec.kind)),
-        ])];
+        let edit = if is_calendar(&rec.kind) {
+            ("구글 캘린더에서 보기".to_string(), gcal_day(rec.fields.get("날짜").map(String::as_str).unwrap_or("")))
+        } else {
+            ("고치기".to_string(), format!("/a/row-edit?uid={}", url_encode(&uid)))
+        };
+        let mut blocks = vec![Block::Actions(vec![edit, (format!("{label} 목록"), format!("/p/t-{}", rec.kind))])];
         let order: Vec<String> = rec.fields.get("_columns").map(|c| c.split('\u{1f}').map(String::from).collect()).unwrap_or_default();
         let mut props: Vec<(String, String)> = order
             .iter()
             .filter_map(|h| rec.fields.get(h).map(|v| (h.clone(), v.clone())))
             .collect();
-        props.push(("파일".into(), format!("{} ({}행)", rec.source.path, rec.fields.get("_row").cloned().unwrap_or_default())));
+        if is_calendar(&rec.kind) {
+            props.push(("출처".into(), "구글 캘린더 (읽기 전용)".into()));
+        } else {
+            props.push(("파일".into(), format!("{} ({}행)", rec.source.path, rec.fields.get("_row").cloned().unwrap_or_default())));
+        }
         blocks.push(Block::Properties(props));
 
         // 관련 문서 열의 [[링크]] 는 검색으로 이어준다
@@ -537,6 +617,37 @@ impl DashboardCardProvider for UpcomingCard {
     }
 }
 
+struct NextWeekCard;
+impl DashboardCardProvider for NextWeekCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        let (mon, sun) = next_week(today_days());
+        let mut rows: Vec<RecordSummary> = rows_of(q, "schedule")?
+            .into_iter()
+            .filter(|r| {
+                let d = norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
+                d >= mon && d <= sun
+            })
+            .collect();
+        rows.sort_by_key(|r| (norm_date(r.fields.get("_date").map(String::as_str).unwrap_or("")), r.fields.get("시간").cloned()));
+        let items: Vec<Item> = rows
+            .iter()
+            .take(12)
+            .map(|r| {
+                let date = norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
+                let mut sub = vec![short_date(&date)];
+                sub.extend(["시간", "고객사"].iter().filter_map(|k| r.fields.get(*k).cloned()));
+                Item { title: r.title.clone(), subtitle: Some(sub.join(" · ")), href: Some(row_href(&r.uid)), badge: None }
+            })
+            .collect();
+        Ok(Card {
+            title: format!("다음 주 작업 · {}~{} · {}건", short_date(&mon), short_date(&sun), rows.len()),
+            content: if items.is_empty() { CardContent::Text("다음 주 작업이 없습니다.".into()) } else { CardContent::List(items) },
+            href: Some("/p/t-schedule".into()),
+            tone: None,
+        })
+    }
+}
+
 struct DeviceCountCard;
 impl DashboardCardProvider for DeviceCountCard {
     fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
@@ -578,6 +689,12 @@ mod tests {
         assert_eq!(norm_date("2026-12-15"), "2026-12-15");
         assert_eq!(norm_date("다음주"), "다음주");
         assert_eq!(today().len(), 10);
+        // 2026-12-15(화) → 다음 주 12/21(월)~12/27(일)
+        let t = ewm_adapter_ical::days_from_civil(2026, 12, 15);
+        assert_eq!(next_week(t), ("2026-12-21".into(), "2026-12-27".into()));
+        let sun = ewm_adapter_ical::days_from_civil(2026, 12, 20);
+        assert_eq!(next_week(sun), ("2026-12-21".into(), "2026-12-27".into()));
+        assert_eq!(short_date("2026-12-21"), "12/21(월)");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! ```
 
 mod app;
+mod calendar;
 mod markdown;
 mod views;
 
@@ -108,6 +109,26 @@ fn serve(app: app::App) -> anyhow::Result<()> {
         let app = Arc::new(app);
 
         // 주기적 색인 (시작하자마자 한 번)
+        // 구글 캘린더 가져오기 (시작하자마자 한 번, 그다음 주기마다)
+        let cal = app.clone();
+        let cal_every = Duration::from_secs(cal.calendars.refresh_minutes() * 60);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(cal_every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let a = cal.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if a.calendars.fetch_all() {
+                        if let Err(e) = a.indexer.run() {
+                            tracing::error!("색인 실패: {e:#}");
+                        }
+                    }
+                })
+                .await;
+            }
+        });
+
         let bg = app.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);

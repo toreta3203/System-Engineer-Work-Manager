@@ -1,0 +1,9 @@
+[package]
+name = "ewm-adapter-ical"
+description = "iCal(.ics) 어댑터: 구글 캘린더 일정 → 작업 일정"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true

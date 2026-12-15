@@ -26,7 +26,7 @@ options = { vault_name = "vault" }
 # 새 문서 입력 화면의 속성 칸 (작업문서 양식이 정해지면 바꾸세요). 키=화면 이름
 # options = { vault_name = "vault", doc_properties = "customer=고객사, vendor=제조사, model=모델, serial=시리얼 넘버, os=OS / 버전" }
 
-# 원본: Excel 표 (장비, 작업 일정, 장애 이력). 이 폴더의 파일에만 씁니다.
+# 원본: Excel 표 (장비, 장애 이력). 이 폴더의 파일에만 씁니다.
 # 파일이 없으면 웹에서 처음 저장할 때 임시 양식으로 만들어집니다.
 # 열 구성은 파일 1행(머리글)을 따릅니다. 실제 양식이 정해지면 머리글이나 아래 옵션만 바꾸면 됩니다.
 [[sources]]
@@ -36,7 +36,16 @@ adapter = "excel"
 #   예) path = "~/Library/CloudStorage/OneDrive-회사/EWM_Data"
 path = "samples/excel"
 # 파일·시트 이름, 제목 열 바꾸기 (필요할 때만):
-# options = { device_file = "장비.xlsx", device_sheet = "장비", device_title = "장비명,모델", schedule_file = "작업일정.xlsx", incident_file = "장애이력.xlsx" }
+# options = { device_file = "장비.xlsx", device_sheet = "장비", device_title = "장비명,모델", incident_file = "장애이력.xlsx" }
+
+# 원본: 구글 캘린더 (작업 일정, 읽기 전용)
+# 비공개 iCal 주소는 웹 설정 화면에서 넣으세요 (data_dir/secrets 에만 저장). 10분마다 가져와 이 폴더에 calendar.ics 로 둡니다.
+[[sources]]
+id = "calendar"
+adapter = "ical"
+# 테스트용 샘플. 실제로는 OneDrive 밖, 예) path = "~/ewm/data/calendar"
+path = "samples/calendar"
+# options = { refresh_minutes = "10" }
 
 [plugins]
 # 끌 플러그인 ID 목록. 예: disabled = ["authoring"]  (knowledge, tables, authoring)

@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 ewm-core-api.workspace = true
 ewm-adapter-excel.workspace = true
+ewm-adapter-ical.workspace = true

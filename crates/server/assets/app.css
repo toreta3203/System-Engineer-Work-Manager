@@ -155,3 +155,13 @@ button.btn.secondary, a.btn.secondary { background: transparent; color: var(--ac
 .kind.k-schedule { background: #fef3c7; color: #92400e; }
 .kind.k-incident { background: #fee2e2; color: #991b1b; }
 
+
+/* 카드 숨기기 토글 */
+.card-head { display: flex; align-items: center; gap: 8px; }
+.card-head .card-title { flex: 1; min-width: 0; }
+.fold { font: 600 12px var(--font); color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 2px 9px; cursor: pointer; margin-bottom: 8px; }
+.fold:hover { color: var(--accent); border-color: var(--accent); }
+.card.folded > *:not(.card-head):not(.cardlink) { display: none; }
+.card.folded .card-title { margin-bottom: 0; }
+.card.folded .fold { margin-bottom: 0; }
+.card.folded { align-self: start; }
