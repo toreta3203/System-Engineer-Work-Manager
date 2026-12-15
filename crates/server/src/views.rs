@@ -137,6 +137,8 @@ fn item_inner(it: &Item) -> Markup {
 
 fn card(c: &Card) -> Markup {
     let tone = c.tone.clone().unwrap_or_default();
+    // 목록이 2개 이상이면 2칸, 나머지는 1칸. 칸 폭은 모두 같다.
+    let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2);
     let inner = html! {
         h2.card-title { (c.title) }
         @match &c.content {
@@ -146,7 +148,7 @@ fn card(c: &Card) -> Markup {
         }
     };
     html! {
-        section.card class=(format!("tone-{tone}")) {
+        section.card.wide[wide] class=(format!("tone-{tone}")) {
             @if let (Some(h), CardContent::Stat { .. }) = (&c.href, &c.content) {
                 a.cardlink href=(h) { (inner) }
             } @else {
