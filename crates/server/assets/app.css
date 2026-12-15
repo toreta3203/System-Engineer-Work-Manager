@@ -51,6 +51,12 @@ h2.section { font-size: 15px; margin: 26px 0 10px; color: var(--muted); font-wei
 @media (min-width: 1400px) { .grid { --cols: 4; } }
 @media (min-width: 1900px) { .grid { --cols: 6; } }
 .grid .card.wide { grid-column: span 2; }
+.grid .card.full { grid-column: 1 / -1; }
+/* 일정 한 줄: 날짜(고정 폭) · 내용 · 상태 */
+.timeline .item { gap: 14px; }
+.timeline .when { flex: none; min-width: 11em; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline .what { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .state { flex: none; font-size: 13px; color: var(--accent); white-space: nowrap; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
 .card.tone-warning { border-color: var(--warn); background: var(--warn-soft); }
 .card.tone-critical { border-color: var(--bad); }
@@ -122,6 +128,8 @@ ul.warnings { font-size: 13px; color: var(--warn); padding-left: 18px; }
   .pagetitle { font-size: 21px; }
   .grid { --cols: 2; gap: 10px; }
   .grid .card.wide { grid-column: 1 / -1; }
+  .timeline .item { gap: 8px; }
+  .timeline .when { min-width: 0; font-size: 13px; }
   .stat strong { font-size: 24px; }
   .md { padding: 4px 14px 10px; }
   .tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); z-index: 10; }

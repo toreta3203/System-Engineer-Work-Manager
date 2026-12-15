@@ -187,6 +187,9 @@ pub enum CardContent {
     Stat { value: String, label: String },
     List(Vec<Item>),
     Text(String),
+    /// 일정처럼 한 줄씩 읽는 목록. 대시보드 한 줄 전체 폭을 쓴다.
+    /// 한 줄 = `subtitle`(날짜·시간, 앞에 고정 폭) + `title` + `badge`(상태).
+    Timeline(Vec<Item>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

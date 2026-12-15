@@ -125,6 +125,27 @@ fn items(list: &[Item]) -> Markup {
     }
 }
 
+/// 일정 목록: 한 줄에 날짜 · 내용 · 상태
+fn timeline(list: &[Item]) -> Markup {
+    let row = |it: &Item| html! {
+        span.when { (it.subtitle.clone().unwrap_or_default()) }
+        span.what { (it.title) }
+        @if let Some(b) = &it.badge { span.state { (b) } }
+    };
+    html! {
+        ul.items.timeline {
+            @for it in list {
+                li {
+                    @match &it.href {
+                        Some(h) => a.item href=(h) { (row(it)) },
+                        None => div.item { (row(it)) },
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn item_inner(it: &Item) -> Markup {
     html! {
         span.item-main {
@@ -139,7 +160,9 @@ fn card(c: &Card) -> Markup {
     let tone = c.tone.clone().unwrap_or_default();
     // 목록이 2개 이상이면 2칸, 나머지는 1칸. 칸 폭은 모두 같다.
     let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2);
-    let collapsible = matches!(&c.content, CardContent::List(_)) || c.title.starts_with("다음 주");
+    // 일정은 한 줄 전체 폭 (빈 일정 카드도 같은 자리를 지키도록 '다음 주'·'작업 일정' 카드 포함)
+    let full = matches!(&c.content, CardContent::Timeline(_)) || c.href.as_deref() == Some("/p/t-schedule");
+    let collapsible = matches!(&c.content, CardContent::List(_) | CardContent::Timeline(_)) || full;
     let inner = html! {
         div.card-head {
             h2.card-title { (c.title) }
@@ -151,10 +174,11 @@ fn card(c: &Card) -> Markup {
             CardContent::Stat { value, label } => div.stat { strong { (value) } span { (label) } },
             CardContent::List(list) => (items(list)),
             CardContent::Text(t) => p.muted { (t) },
+            CardContent::Timeline(list) => (timeline(list)),
         }
     };
     html! {
-        section.card.wide[wide] class=(format!("tone-{tone}")) data-card=(card_key(&c.title)) {
+        section class=(format!("card tone-{tone}{}{}", if wide && !full { " wide" } else { "" }, if full { " full" } else { "" })) data-card=(card_key(&c.title)) {
             @if let (Some(h), CardContent::Stat { .. }) = (&c.href, &c.content) {
                 a.cardlink href=(h) { (inner) }
             } @else {

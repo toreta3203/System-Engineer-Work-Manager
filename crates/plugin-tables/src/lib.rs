@@ -192,6 +192,20 @@ fn item(def: &TableDef, r: &RecordSummary) -> Item {
     }
 }
 
+/// 일정 한 줄: "12/21(월) 10:00 | 제목 · 고객사 | 상태"
+fn schedule_line(r: &RecordSummary) -> Item {
+    let date = norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
+    let mut when = short_date(&date);
+    if let Some(t) = r.fields.get("시간").filter(|t| !t.is_empty()) {
+        when = format!("{when} {t}");
+    }
+    let mut title = r.title.clone();
+    if let Some(c) = r.fields.get("고객사").filter(|c| !c.is_empty() && !r.title.contains(c.as_str())) {
+        title = format!("{c} · {title}");
+    }
+    Item { title, subtitle: Some(when), href: Some(row_href(&r.uid)), badge: r.fields.get("상태").cloned() }
+}
+
 fn rows_of(q: &dyn Query, kind: &str) -> Result<Vec<RecordSummary>, QueryError> {
     q.list(&ListFilter { kind: Some(kind.into()), ..Default::default() }, ListOrder::Title, 2000)
 }
@@ -602,15 +616,14 @@ impl ActionProvider for RowEdit {
 struct UpcomingCard;
 impl DashboardCardProvider for UpcomingCard {
     fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
-        let def = def_of("schedule").unwrap();
         let t = today();
         let mut up: Vec<RecordSummary> =
             rows_of(q, "schedule")?.into_iter().filter(|r| norm_date(r.fields.get("_date").map(String::as_str).unwrap_or("")) >= t).collect();
         up.sort_by_key(|r| norm_date(r.fields.get("_date").map(String::as_str).unwrap_or("")));
-        let items: Vec<Item> = up.iter().take(5).map(|r| item(&def, r)).collect();
+        let items: Vec<Item> = up.iter().take(7).map(schedule_line).collect();
         Ok(Card {
             title: "다가오는 작업 일정".into(),
-            content: if items.is_empty() { CardContent::Text("예정된 작업이 없습니다.".into()) } else { CardContent::List(items) },
+            content: if items.is_empty() { CardContent::Text("예정된 작업이 없습니다.".into()) } else { CardContent::Timeline(items) },
             href: Some("/p/t-schedule".into()),
             tone: None,
         })
@@ -629,19 +642,10 @@ impl DashboardCardProvider for NextWeekCard {
             })
             .collect();
         rows.sort_by_key(|r| (norm_date(r.fields.get("_date").map(String::as_str).unwrap_or("")), r.fields.get("시간").cloned()));
-        let items: Vec<Item> = rows
-            .iter()
-            .take(12)
-            .map(|r| {
-                let date = norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
-                let mut sub = vec![short_date(&date)];
-                sub.extend(["시간", "고객사"].iter().filter_map(|k| r.fields.get(*k).cloned()));
-                Item { title: r.title.clone(), subtitle: Some(sub.join(" · ")), href: Some(row_href(&r.uid)), badge: None }
-            })
-            .collect();
+        let items: Vec<Item> = rows.iter().take(12).map(schedule_line).collect();
         Ok(Card {
             title: format!("다음 주 작업 · {}~{} · {}건", short_date(&mon), short_date(&sun), rows.len()),
-            content: if items.is_empty() { CardContent::Text("다음 주 작업이 없습니다.".into()) } else { CardContent::List(items) },
+            content: if items.is_empty() { CardContent::Text("다음 주 작업이 없습니다.".into()) } else { CardContent::Timeline(items) },
             href: Some("/p/t-schedule".into()),
             tone: None,
         })
