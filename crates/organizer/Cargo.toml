@@ -1,0 +1,30 @@
+[package]
+name = "ewm-organizer"
+description = "OneDrive 자동 분류: 규칙, 미리보기, 덮어쓰기 없는 이동, 중단 후 복구"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "onedrive-organizer"
+path = "src/bin/onedrive-organizer.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+unicode-normalization = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile.workspace = true

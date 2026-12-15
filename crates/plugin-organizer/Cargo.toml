@@ -1,0 +1,13 @@
+[package]
+name = "ewm-plugin-organizer"
+description = "OneDrive 정리 플러그인: 현황, 미리보기, 승인, 검토함, 이력, 규칙 관리, 설정"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true
+ewm-organizer.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

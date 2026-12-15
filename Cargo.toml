@@ -9,6 +9,8 @@ members = [
     "crates/plugin-knowledge",
     "crates/plugin-authoring",
     "crates/plugin-tables",
+    "crates/organizer",
+    "crates/plugin-organizer",
     "crates/server",
 ]
 
@@ -28,6 +30,8 @@ umya-spreadsheet = "2"
 ewm-plugin-knowledge = { path = "crates/plugin-knowledge" }
 ewm-plugin-authoring = { path = "crates/plugin-authoring" }
 ewm-plugin-tables = { path = "crates/plugin-tables" }
+ewm-organizer = { path = "crates/organizer" }
+ewm-plugin-organizer = { path = "crates/plugin-organizer" }
 anyhow = "1"
 thiserror = "1"
 serde = { version = "1", features = ["derive"] }
