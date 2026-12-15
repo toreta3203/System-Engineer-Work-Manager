@@ -1,7 +1,8 @@
 //! 할 일 플러그인.
 //!
-//! - 저장: 원본(`adapter = "todo"`) 폴더의 `할일.md` 체크 목록. Obsidian Tasks 형식이라
-//!   나중에 vault 안으로 옮겨도 Obsidian에서 그대로 읽힌다.
+//! - 저장: 원본(`adapter = "todo"`) 폴더 바로 아래 `할일.md` 체크 목록 (Obsidian Tasks 형식).
+//!   vault 루트를 원본으로 두면 Obsidian에서도 보인다. 그때 vault 원본에는 `skip = "할일.md"` 를 넣어
+//!   기술 문서로 겹쳐 잡히지 않게 한다.
 //!   `- [ ] 내용 📅 2026-12-20 #고객사` , 완료하면 `- [x] 내용 … ✅ 2026-12-15`
 //! - 대시보드: 미완료 할 일 카드 (한 줄 추가, 체크로 완료, 마감 지난 것 강조)
 //! - 메뉴 `/p/todo`: 할 일 / 완료 / 전체, 고객사로 좁히기, 마감일·고객사 넣어 추가, 완료 취소
@@ -268,8 +269,9 @@ impl Adapter for TodoAdapter {
         ADAPTER
     }
 
+    /// 원본 폴더 바로 아래의 할일.md 만 읽는다 (vault 전체를 원본으로 써도 다른 문서의 체크 상자는 건드리지 않음).
     fn accepts(&self, rel_path: &Path) -> bool {
-        rel_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        rel_path == Path::new(FILE)
     }
 
     fn read(&self, ctx: &SourceContext, rel_path: &Path) -> Result<Vec<Record>, AdapterError> {
@@ -706,6 +708,8 @@ mod tests {
         // 날짜가 아니면 글자로 둔다
         assert_eq!(parse_task(0, "- [ ] 📅 내일").unwrap().text, "📅 내일");
         assert!(is_date("2026-12-31") && !is_date("2026-13-01") && !is_date("2026-1-01"));
+        assert!(TodoAdapter.accepts(Path::new("할일.md")));
+        assert!(!TodoAdapter.accepts(Path::new("기술 문서/a.md")) && !TodoAdapter.accepts(Path::new("x/할일.md")));
     }
 
     #[test]

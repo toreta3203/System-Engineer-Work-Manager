@@ -153,6 +153,13 @@ impl Indexer {
             }
         };
 
+        // 원본 옵션 `skip = "할일.md, 폴더/파일.md"`: 이 원본에서는 읽지 않을 파일 (다른 원본이 읽는 파일)
+        let skip: Vec<String> = src
+            .ctx
+            .options
+            .get("skip")
+            .map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default();
         let walker = WalkDir::new(&src.ctx.root).follow_links(false).into_iter().filter_entry(|e| {
             e.depth() == 0 || !is_ignored(e.file_name().to_string_lossy().as_ref())
         });
@@ -172,6 +179,9 @@ impl Indexer {
                 continue;
             }
             let rel_str = rel_string(rel);
+            if skip.contains(&rel_str) {
+                continue;
+            }
             st.files += 1;
             let state = match entry.metadata() {
                 Ok(m) => (mtime_secs(m.modified().ok()), m.len() as i64),

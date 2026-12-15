@@ -646,4 +646,28 @@ mod tests {
         // 덮어쓰기 전 백업
         assert!(dir.path().join("data/backups/todo").exists());
     }
+
+    /// vault 루트를 할 일 원본으로 쓸 때: 할일.md 는 할 일로만 잡히고 기술 문서로는 겹치지 않는다.
+    #[tokio::test]
+    async fn todo_in_vault_not_duplicated_as_doc() {
+        let dir = tempfile::tempdir().unwrap();
+        let samples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples"));
+        copy_dir(&samples.join("vault"), &dir.path().join("vault"));
+        std::fs::write(dir.path().join("vault/할일.md"), "# 할 일\n- [ ] 겹침확인 할일 #KCB\n").unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\", skip = \"할일.md\" }\n[[sources]]\nid = \"todo\"\nadapter = \"todo\"\npath = \"vault\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load(&cfg_path).unwrap();
+        let app = Arc::new(App::with_store(cfg, cfg_path, Arc::new(Store::open_in_memory().unwrap())).unwrap());
+        app.indexer.run().unwrap();
+        let hits = search(&app, "겹침확인", None, 10).unwrap();
+        assert_eq!(hits.len(), 1, "{:?}", hits.iter().map(|h| &h.record.kind).collect::<Vec<_>>());
+        assert_eq!(hits[0].record.kind, "todo");
+        // 다른 문서의 체크 상자는 할 일로 잡지 않는다
+        assert!(app.query().count(Some("todo")).unwrap() == 1);
+        assert!(app.query().count(Some("doc")).unwrap() > 0);
+    }
 }

@@ -48,7 +48,9 @@ path = "samples/calendar"
 # options = { refresh_minutes = "10" }
 
 # 할 일 (대시보드 '할 일' 카드, 메뉴 '할 일'). 이 폴더의 할일.md 에 Obsidian Tasks 형식으로 저장합니다.
-# 처음 추가할 때 파일을 만듭니다. Obsidian에서도 보려면 vault 안 폴더로 바꾸면 됩니다.
+# 처음 추가할 때 파일을 만듭니다. 폴더 바로 아래 할일.md 만 읽습니다.
+# Obsidian에서도 보려면 path 를 vault 루트로 두고, vault 원본 options 에 skip = "할일.md" 를 넣어
+# 기술 문서로 겹쳐 잡히지 않게 하세요.
 [[sources]]
 id = "todo"
 adapter = "todo"
