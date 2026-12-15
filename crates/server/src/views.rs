@@ -222,8 +222,8 @@ fn calendar(c: &ewm_core_api::CalendarView) -> Markup {
         div.cal {
             div.cal-bar {
                 a.btn.secondary href=(c.today_href) { "오늘" }
-                a.cal-nav href=(c.prev_href) aria-label="이전 달" { "<" }
-                a.cal-nav href=(c.next_href) aria-label="다음 달" { ">" }
+                a.cal-nav href=(c.prev_href) aria-label="이전 달" { "‹" }
+                a.cal-nav href=(c.next_href) aria-label="다음 달" { "›" }
                 strong.cal-title { (c.title) }
             }
             div.cal-grid {
