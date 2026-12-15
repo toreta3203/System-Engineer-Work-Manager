@@ -211,6 +211,45 @@ fn block(b: &Block) -> Markup {
         },
         Block::Notice { tone, text } => html! { div.notice class=(format!("tone-{tone}")) { (text) } },
         Block::Form(f) => form(f),
+        Block::Calendar(c) => calendar(c),
+    }
+}
+
+/// 월 달력. 한 칸에 일정이 많으면 앞의 몇 개만 보이고 '+N'.
+fn calendar(c: &ewm_core_api::CalendarView) -> Markup {
+    const SHOW: usize = 6;
+    html! {
+        div.cal {
+            div.cal-bar {
+                a.btn.secondary href=(c.today_href) { "오늘" }
+                a.cal-nav href=(c.prev_href) aria-label="이전 달" { "<" }
+                a.cal-nav href=(c.next_href) aria-label="다음 달" { ">" }
+                strong.cal-title { (c.title) }
+            }
+            div.cal-grid {
+                @for (i, w) in ["일", "월", "화", "수", "목", "금", "토"].iter().enumerate() {
+                    div.cal-wd.sun[i == 0].sat[i == 6] { (w) }
+                }
+                @for (i, d) in c.days.iter().enumerate() {
+                    div.cal-day.out[!d.in_month].today[d.today].sun[i % 7 == 0].sat[i % 7 == 6] {
+                        div.cal-num { span { (d.day) } }
+                        @for e in d.events.iter().take(SHOW) {
+                            @let inner = html! {
+                                @if let Some(t) = &e.time { span.cal-time { (t) } " " }
+                                (e.title)
+                            };
+                            @match &e.href {
+                                Some(h) => a.cal-ev.allday[e.time.is_none()].past[e.past] href=(h) title=(e.title) { (inner) },
+                                None => div.cal-ev.allday[e.time.is_none()].past[e.past] title=(e.title) { (inner) },
+                            }
+                        }
+                        @if d.events.len() > SHOW {
+                            div.cal-more { "+" (d.events.len() - SHOW) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

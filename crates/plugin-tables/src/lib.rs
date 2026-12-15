@@ -147,6 +147,78 @@ fn short_date(date: &str) -> String {
     format!("{}/{}({})", p[1], p[2], WEEKDAYS[(days + 3).rem_euclid(7) as usize])
 }
 
+/// "YYYY-MM" → (년, 월). 잘못되면 None.
+fn parse_month(s: &str) -> Option<(i64, u32)> {
+    let (y, m) = s.split_once('-')?;
+    let (y, m) = (y.parse::<i64>().ok()?, m.parse::<u32>().ok()?);
+    (1900..=9999).contains(&y).then_some(())?;
+    (1..=12).contains(&m).then_some((y, m))
+}
+
+/// 종일 일정이 며칠간인지 ("종일 (3일간)" → 3)
+fn span_days(time: &str) -> i64 {
+    time.split('(').nth(1).and_then(|s| s.split('일').next()).and_then(|n| n.trim().parse().ok()).unwrap_or(1).clamp(1, 62)
+}
+
+/// 월 달력: 그 달을 덮는 일요일~토요일 주들. 종일 여러 날 일정은 날마다 보인다.
+fn month_calendar(rows: &[RecordSummary], month: Option<&str>, base: &str, keep: &str) -> CalendarView {
+    let t = today_days();
+    let (ty, tm, _) = civil_from_days(t);
+    let (y, m) = month.and_then(parse_month).unwrap_or((ty, tm));
+    let first = ewm_adapter_ical::days_from_civil(y, m, 1);
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+    let next_first = ewm_adapter_ical::days_from_civil(ny, nm, 1);
+    let sunday = (first + 4).rem_euclid(7); // 0=일
+    let start = first - sunday;
+    let weeks = (next_first - start + 6) / 7;
+    let end = start + weeks * 7; // 끝 (포함 안 함)
+
+    // 날짜(일수) → 일정
+    let mut by_day: BTreeMap<i64, Vec<(bool, String, CalendarEvent)>> = BTreeMap::new();
+    for r in rows {
+        let d = norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
+        let p: Vec<i64> = d.split('-').filter_map(|x| x.parse().ok()).collect();
+        if p.len() != 3 {
+            continue;
+        }
+        let day0 = ewm_adapter_ical::days_from_civil(p[0], p[1] as u32, p[2] as u32);
+        let time = r.fields.get("시간").cloned().unwrap_or_default();
+        let all_day = time.is_empty() || time.starts_with("종일");
+        let span = if all_day { span_days(&time) } else { 1 };
+        let mut title = r.title.clone();
+        if let Some(c) = r.fields.get("고객사").filter(|c| !c.is_empty() && !r.title.contains(c.as_str())) {
+            title = format!("[{c}] {title}");
+        }
+        for k in 0..span {
+            let day = day0 + k;
+            if day < start || day >= end {
+                continue;
+            }
+            let start_time = (!all_day).then(|| time.split('~').next().unwrap_or("").to_string());
+            let ev = CalendarEvent { time: start_time.clone(), title: title.clone(), href: Some(row_href(&r.uid)), past: day < t };
+            // 종일 일정 먼저, 그다음 시각순
+            by_day.entry(day).or_default().push((!all_day, start_time.unwrap_or_default(), ev));
+        }
+    }
+    let days = (start..end)
+        .map(|day| {
+            let (_, dm, dd) = civil_from_days(day);
+            let mut evs = by_day.remove(&day).unwrap_or_default();
+            evs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            CalendarDay { date: ymd(day), day: dd, in_month: dm == m, today: day == t, events: evs.into_iter().map(|e| e.2).collect() }
+        })
+        .collect();
+    let link = |yy: i64, mm: u32| format!("{base}?view=month&month={yy:04}-{mm:02}{keep}");
+    CalendarView {
+        title: format!("{y}.{m:02}"),
+        prev_href: link(py, pm),
+        next_href: link(ny, nm),
+        today_href: format!("{base}?view=month{keep}"),
+        days,
+    }
+}
+
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -274,6 +346,25 @@ impl PageProvider for ListPage {
 
         // 날짜 열이 있으면 날짜순 (일정은 다가오는 것 먼저, 나머지는 최신 먼저)
         let date = |r: &RecordSummary| norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
+        // 작업 일정: 기본은 월 달력, '목록'을 누르면 예전 목록
+        if def.kind == "schedule" && params.get("view").map(String::as_str) != Some("list") {
+            let base = format!("/p/t-{}", def.kind);
+            let keep = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
+            blocks.push(Block::Chips(vec![
+                ("월간".into(), format!("{base}?view=month{keep}"), true),
+                ("목록".into(), format!("{base}?view=list{keep}"), false),
+            ]));
+            blocks.push(Block::Calendar(month_calendar(&rows, params.get("month").map(String::as_str), &base, &keep)));
+            return Ok(PageView { title: def.label.clone(), blocks });
+        }
+        if def.kind == "schedule" {
+            let base = format!("/p/t-{}", def.kind);
+            let keep = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
+            blocks.push(Block::Chips(vec![
+                ("월간".into(), format!("{base}?view=month{keep}"), false),
+                ("목록".into(), format!("{base}?view=list{keep}"), true),
+            ]));
+        }
         if def.kind == "schedule" {
             let t = today();
             let (mut up, mut past): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| date(r) >= t);
@@ -699,6 +790,30 @@ mod tests {
         let sun = ewm_adapter_ical::days_from_civil(2026, 12, 20);
         assert_eq!(next_week(sun), ("2026-12-21".into(), "2026-12-27".into()));
         assert_eq!(short_date("2026-12-21"), "12/21(월)");
+        assert_eq!(parse_month("2026-12"), Some((2026, 12)));
+        assert_eq!(parse_month("2026-13"), None);
+        assert_eq!(span_days("종일 (3일간)"), 3);
+        assert_eq!(span_days("종일"), 1);
+    }
+
+    #[test]
+    fn month_grid() {
+        let mut f = BTreeMap::new();
+        f.insert("_date".to_string(), "2026-12-24".to_string());
+        f.insert("시간".to_string(), "종일 (2일간)".to_string());
+        let r = RecordSummary { uid: "u1".into(), kind: "schedule".into(), title: "연차".into(), fields: f,
+            tags: vec![], source: SourceRef { source_id: "c".into(), path: "c.ics".into(), location: None }, updated_at: 0 };
+        let cal = month_calendar(&[r], Some("2026-12"), "/p/t-schedule", "");
+        assert_eq!(cal.title, "2026.12");
+        // 2026-12-01은 화요일 → 첫 칸은 11/29(일), 5주
+        assert_eq!(cal.days.first().unwrap().date, "2026-11-29");
+        assert_eq!(cal.days.len(), 35);
+        assert!(!cal.days[0].in_month);
+        let d24 = cal.days.iter().find(|d| d.date == "2026-12-24").unwrap();
+        let d25 = cal.days.iter().find(|d| d.date == "2026-12-25").unwrap();
+        assert_eq!((d24.events.len(), d25.events.len()), (1, 1));
+        assert_eq!(cal.prev_href, "/p/t-schedule?view=month&month=2026-11");
+        assert_eq!(cal.next_href, "/p/t-schedule?view=month&month=2027-01");
     }
 
     #[test]

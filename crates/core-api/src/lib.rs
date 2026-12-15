@@ -217,6 +217,40 @@ pub enum Block {
     Form(Form),
     /// 알림 상자 (1.1). tone: "ok", "warning", "critical"
     Notice { tone: String, text: String },
+    /// 월 달력 (1.1). 칸은 일요일부터 7개씩.
+    Calendar(CalendarView),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalendarView {
+    /// 예: "2026.12"
+    pub title: String,
+    pub prev_href: String,
+    pub next_href: String,
+    pub today_href: String,
+    /// 일요일부터 7의 배수 개
+    pub days: Vec<CalendarDay>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalendarDay {
+    /// YYYY-MM-DD
+    pub date: String,
+    pub day: u32,
+    /// 이번 달 날짜인지 (앞뒤 달은 흐리게)
+    pub in_month: bool,
+    pub today: bool,
+    pub events: Vec<CalendarEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalendarEvent {
+    /// "10:00" 같은 시작 시각. 종일 일정은 None.
+    pub time: Option<String>,
+    pub title: String,
+    pub href: Option<String>,
+    /// 지난 일정은 흐리게
+    pub past: bool,
 }
 
 /// 입력 양식. 화면에서 `POST <action>` 으로 보낸다.
