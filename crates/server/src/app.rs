@@ -547,7 +547,17 @@ mod tests {
         let (_, b) = get(&app, "/p/t-schedule").await;
         assert!(b.contains("주간 장비 점검") && b.contains("구글 캘린더에서 추가"));
         let hits = crate::app::search(&app, "customer:가나다전자", Some("schedule"), 50).unwrap();
-        assert!(hits.iter().any(|h| h.record.title == "DB서버 정기 패치"));
+        assert!(hits.iter().any(|h| h.record.title.ends_with("DB서버 정기 패치")));
+        // 제목 양식의 분류·담당자로 찾기, 연차는 고객사로 잇지 않음
+        let hits = crate::app::search(&app, "분류:연차", Some("schedule"), 50).unwrap();
+        assert!(hits.iter().any(|h| h.record.title == "[연차] 김철수"));
+        assert!(hits.iter().all(|h| !h.record.fields.contains_key("customer")));
+        let hits = crate::app::search(&app, "담당자:홍길동", Some("schedule"), 50).unwrap();
+        assert!(hits.len() >= 2);
+        let hits = crate::app::search(&app, "tag:기술지원", Some("schedule"), 50).unwrap();
+        assert!(hits.iter().any(|h| h.record.title.contains("라마바물산")));
+        let (_, b) = get(&app, "/p/t-schedule?cat=%EC%97%B0%EC%B0%A8").await;
+        assert!(b.contains("[연차] 김철수") && !b.contains("DB서버 정기 패치"));
         let (_, b) = get(&app, "/").await;
         assert!(b.contains("다음 주 작업") && b.contains("class=\"fold\""));
         let (_, b) = get(&app, "/settings").await;

@@ -314,18 +314,63 @@ pub fn expand(start: i64, rrule: &str, from: i64, to: i64) -> Vec<i64> {
     out
 }
 
-/// 제목 `[고객사] 작업명` 에서 고객사를 꺼낸다.
-pub fn split_customer(summary: &str) -> (Option<String>, String) {
+/// 캘린더 제목에서 읽은 항목. 양식: "[분류] 담당자 / 고객사 / 내용"
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct TitleParts {
+    /// 맨 앞 [ ] 안 (기술지원, 기술지원(원격), 연차_오후반차, 대체휴무 …)
+    pub category: Option<String>,
+    pub person: Option<String>,
+    pub customer: Option<String>,
+    /// 고객사 뒤의 작업 내용
+    pub task: Option<String>,
+}
+
+/// 고객사 칸이 없는 분류 (두 번째 칸이 고객사가 아님)
+const NO_CUSTOMER: [&str; 7] = ["연차", "휴무", "반차", "휴가", "병가", "교육", "외부일정"];
+
+/// 분류의 기본 이름: "기술지원(원격)" → "기술지원", "연차_오후반차" → "연차"
+pub fn base_category(c: &str) -> String {
+    c.split(['(', '_', ' ']).next().unwrap_or(c).trim().to_string()
+}
+
+pub fn parse_title(summary: &str) -> TitleParts {
     let s = summary.trim();
-    if let Some(rest) = s.strip_prefix('[') {
-        if let Some((c, title)) = rest.split_once(']') {
-            let c = c.trim();
-            if !c.is_empty() {
-                return (Some(c.to_string()), title.trim().to_string());
+    let mut p = TitleParts::default();
+    let rest = match s.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((c, rest)) if !c.trim().is_empty() => {
+            p.category = Some(c.trim().to_string());
+            rest.trim()
+        }
+        _ => {
+            // 괄호 없는 "장혜경_외부일정" → 담당자 + 분류
+            if !s.contains(' ') && !s.contains('/') {
+                if let Some((who, cat)) = s.split_once('_') {
+                    if !who.is_empty() && !cat.is_empty() {
+                        p.person = Some(who.to_string());
+                        p.category = Some(cat.to_string());
+                    }
+                }
+            }
+            return p;
+        }
+    };
+    let parts: Vec<&str> = rest.split('/').map(str::trim).filter(|x| !x.is_empty()).collect();
+    if let Some(first) = parts.first() {
+        p.person = Some(first.to_string());
+    }
+    let cat = p.category.as_deref().unwrap_or("");
+    let leave = NO_CUSTOMER.iter().any(|k| cat.contains(k));
+    if parts.len() >= 2 {
+        if leave {
+            p.task = Some(parts[1..].join(" / "));
+        } else {
+            p.customer = Some(parts[1].to_string());
+            if parts.len() >= 3 {
+                p.task = Some(parts[2..].join(" / "));
             }
         }
     }
-    (None, s.to_string())
+    p
 }
 
 fn hhmm(secs: i64) -> String {
@@ -353,8 +398,10 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
                 .collect(),
             _ => vec![start.day],
         };
-        let (customer, title) = split_customer(&e.summary);
-        let title = if title.is_empty() { "(제목 없음)".to_string() } else { title };
+        let parts = parse_title(&e.summary);
+        let customer = parts.customer.clone();
+        // 제목은 구글 캘린더에 보이는 그대로
+        let title = if e.summary.trim().is_empty() { "(제목 없음)".to_string() } else { e.summary.trim().to_string() };
         let span = match (start, e.end) {
             (When { secs: None, day }, Some(When { secs: None, day: end })) => (end - day - 1).max(0),
             _ => 0,
@@ -385,6 +432,19 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
                 f.insert("고객사".to_string(), c.clone());
                 f.insert("customer".to_string(), c.clone());
             }
+            if let Some(c) = &parts.category {
+                f.insert("분류".to_string(), c.clone());
+                let b = base_category(c);
+                if b != *c {
+                    f.insert("분류(기본)".to_string(), b);
+                }
+            }
+            if let Some(p) = &parts.person {
+                f.insert("담당자".to_string(), p.clone());
+            }
+            if let Some(t) = &parts.task {
+                f.insert("작업".to_string(), t.clone());
+            }
             if !e.location.is_empty() {
                 f.insert("장소".to_string(), e.location.clone());
             }
@@ -395,7 +455,7 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
                 f.insert("반복".to_string(), "예".to_string());
             }
             f.insert("상태".to_string(), if d < today { "지남".to_string() } else { "예정".to_string() });
-            f.insert("_columns".to_string(), ["날짜", "시간", "고객사", "장소", "메모", "반복"].join("\u{1f}"));
+            f.insert("_columns".to_string(), ["날짜", "시간", "분류", "담당자", "고객사", "작업", "장소", "메모", "반복"].join("\u{1f}"));
             let mut body = format!("{}\n", e.summary);
             for k in ["장소", "메모"] {
                 if let Some(v) = f.get(k) {
@@ -407,7 +467,14 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
                 kind: "schedule".into(),
                 title: title.clone(),
                 body,
-                tags: Vec::new(),
+                // 분류를 태그로도 (tag:기술지원 으로 찾기, '기술지원(원격)'도 '기술지원'에 묶임)
+                tags: parts
+                    .category
+                    .iter()
+                    .flat_map(|c| [c.clone(), base_category(c)])
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
                 fields: f,
                 links: Vec::new(),
                 source: SourceRef { source_id: source_id.into(), path: path.into(), location: Some(date) },
@@ -422,7 +489,7 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
 mod tests {
     use super::*;
 
-    const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a1@google.com\r\nDTSTART:20261218T130000Z\r\nDTEND:20261218T150000Z\r\nSUMMARY:[가나다전자] DB서버 정기 패치\r\nLOCATION:본사 전산실\r\nDESCRIPTION:커널 업데이트\\n재부팅 포함\r\nBEGIN:VALARM\r\nSUMMARY:알림\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:w1@google.com\r\nDTSTART;TZID=Asia/Seoul:20261201T090000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6\r\nEXDATE;TZID=Asia/Seoul:20261204T090000\r\nSUMMARY:주간 점검 회의가 아주 길어서 줄이 넘어가\r\n 는 경우\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d1@google.com\r\nDTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261226\r\nSUMMARY:휴가\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:x@google.com\r\nDTSTART:20261220T010000Z\r\nSTATUS:CANCELLED\r\nSUMMARY:취소됨\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a1@google.com\r\nDTSTART:20261218T130000Z\r\nDTEND:20261218T150000Z\r\nSUMMARY:[기술지원] 홍길동 / 가나다전자 / DB서버 정기 패치\r\nLOCATION:본사 전산실\r\nDESCRIPTION:커널 업데이트\\n재부팅 포함\r\nBEGIN:VALARM\r\nSUMMARY:알림\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:w1@google.com\r\nDTSTART;TZID=Asia/Seoul:20261201T090000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6\r\nEXDATE;TZID=Asia/Seoul:20261204T090000\r\nSUMMARY:주간 점검 회의가 아주 길어서 줄이 넘어가\r\n 는 경우\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d1@google.com\r\nDTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261226\r\nSUMMARY:휴가\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:x@google.com\r\nDTSTART:20261220T010000Z\r\nSTATUS:CANCELLED\r\nSUMMARY:취소됨\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn dates_roundtrip() {
@@ -437,7 +504,7 @@ mod tests {
     fn parses_and_expands() {
         let ev = parse_ics(ICS);
         assert_eq!(ev.len(), 4);
-        assert_eq!(ev[0].summary, "[가나다전자] DB서버 정기 패치");
+        assert_eq!(ev[0].summary, "[기술지원] 홍길동 / 가나다전자 / DB서버 정기 패치");
         assert_eq!(ev[0].description, "커널 업데이트\n재부팅 포함");
         assert_eq!(ev[1].summary, "주간 점검 회의가 아주 길어서 줄이 넘어가는 경우");
         // UTC 13:00 → 한국 22:00
@@ -445,10 +512,14 @@ mod tests {
 
         let today = days_from_civil(2026, 12, 15);
         let recs = to_records("cal", "calendar.ics", &ev, today);
-        let patch = recs.iter().find(|r| r.title == "DB서버 정기 패치").unwrap();
+        let patch = recs.iter().find(|r| r.title.ends_with("DB서버 정기 패치")).unwrap();
         assert_eq!(patch.fields["날짜"], "2026-12-18");
         assert_eq!(patch.fields["시간"], "22:00~00:00");
         assert_eq!(patch.fields["customer"], "가나다전자");
+        assert_eq!(patch.fields["분류"], "기술지원");
+        assert_eq!(patch.fields["담당자"], "홍길동");
+        assert_eq!(patch.fields["작업"], "DB서버 정기 패치");
+        assert_eq!(patch.tags, vec!["기술지원".to_string()]);
         assert_eq!(patch.fields["상태"], "예정");
         // 주간 반복: 12/3(목), 12/7(월), 12/10, 12/14, 12/17 (12/1은 화요일이라 첫 주 월요일 전, 12/4 는 목요일이 아니라 무관)
         let weekly: Vec<&str> =
@@ -473,8 +544,22 @@ mod tests {
     }
 
     #[test]
-    fn customer_prefix() {
-        assert_eq!(split_customer("[A사] 점검"), (Some("A사".into()), "점검".into()));
-        assert_eq!(split_customer("점검 [메모]"), (None, "점검 [메모]".into()));
+    fn title_form() {
+        let t = |s: &str| {
+            let p = parse_title(s);
+            (p.category, p.person, p.customer, p.task)
+        };
+        let o = |s: &str| Some(s.to_string());
+        assert_eq!(t("[기술지원] 하성훈 / 한국정보인증 / 인증서 교체"), (o("기술지원"), o("하성훈"), o("한국정보인증"), o("인증서 교체")));
+        assert_eq!(t("[기술지원(원격)] 김재호 / 한국의약품"), (o("기술지원(원격)"), o("김재호"), o("한국의약품"), None));
+        assert_eq!(t("[기술지원] 김광호 / KCB / 정기점검 / 2차"), (o("기술지원"), o("김광호"), o("KCB"), o("정기점검 / 2차")));
+        assert_eq!(t("[연차] 박선용"), (o("연차"), o("박선용"), None, None));
+        assert_eq!(t("[연차] 김재호 / 연차휴무"), (o("연차"), o("김재호"), None, o("연차휴무")));
+        assert_eq!(t("[대체휴무_오후반차] 최은성"), (o("대체휴무_오후반차"), o("최은성"), None, None));
+        assert_eq!(t("[교육] 김동민 / VME Simplivity"), (o("교육"), o("김동민"), None, o("VME Simplivity")));
+        assert_eq!(t("장혜경_외부일정"), (o("외부일정"), o("장혜경"), None, None));
+        assert_eq!(t("주간 장비 점검"), (None, None, None, None));
+        assert_eq!(base_category("기술지원(원격)"), "기술지원");
+        assert_eq!(base_category("연차_오후반차"), "연차");
     }
 }

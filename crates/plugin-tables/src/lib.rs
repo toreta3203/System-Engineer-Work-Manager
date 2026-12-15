@@ -321,7 +321,7 @@ impl PageProvider for ListPage {
         let mut blocks = vec![Block::Actions(vec![add, ("검색".into(), format!("/search?kind={}", def.kind))])];
         if is_calendar(&def.kind) {
             blocks.push(Block::Text(
-                "구글 캘린더 일정을 10분마다 가져와요. 제목을 '[고객사] 작업명'으로 쓰면 고객사로 이어져요.".into(),
+                "구글 캘린더 일정을 10분마다 가져와요. 제목을 '[분류] 담당자 / 고객사 / 내용'으로 쓰면 분류·담당자·고객사로 이어지고, 검색에서 분류:기술지원, 담당자:홍길동 처럼 찾을 수 있어요.".into(),
             ));
         }
 
@@ -344,12 +344,44 @@ impl PageProvider for ListPage {
             rows.retain(|r| r.fields.get(CUSTOMER_FIELD) == Some(&customer));
         }
 
+        // 작업 일정: 분류(기술지원, 연차, 대체휴무 …)로 좁히기. '기술지원(원격)'은 '기술지원'에 묶는다.
+        let cat = params.get("cat").cloned().unwrap_or_default();
+        let cat_of = |r: &RecordSummary| r.fields.get("분류").map(|c| ewm_adapter_ical::base_category(c));
+        if def.kind == "schedule" {
+            let mut cats: BTreeMap<String, usize> = BTreeMap::new();
+            for r in &rows {
+                if let Some(c) = cat_of(r) {
+                    *cats.entry(c).or_default() += 1;
+                }
+            }
+            if !cats.is_empty() {
+                let base = format!("/p/t-{}", def.kind);
+                let view = params.get("view").map(|v| format!("&view={}", url_encode(v))).unwrap_or_default();
+                let cust = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
+                let mut chips = vec![("전체".to_string(), format!("{base}?x=1{cust}{view}"), cat.is_empty())];
+                for (c, n) in &cats {
+                    chips.push((format!("{c} {n}"), format!("{base}?cat={}{cust}{view}", url_encode(c)), *c == cat));
+                }
+                blocks.push(Block::Heading("분류".into()));
+                blocks.push(Block::Chips(chips));
+            }
+            if !cat.is_empty() {
+                rows.retain(|r| cat_of(r).as_deref() == Some(cat.as_str()));
+            }
+        }
+        let mut keep = String::new();
+        if !customer.is_empty() {
+            keep.push_str(&format!("&customer={}", url_encode(&customer)));
+        }
+        if !cat.is_empty() {
+            keep.push_str(&format!("&cat={}", url_encode(&cat)));
+        }
+
         // 날짜 열이 있으면 날짜순 (일정은 다가오는 것 먼저, 나머지는 최신 먼저)
         let date = |r: &RecordSummary| norm_date(r.fields.get("_date").map(String::as_str).unwrap_or(""));
         // 작업 일정: 기본은 월 달력, '목록'을 누르면 예전 목록
         if def.kind == "schedule" && params.get("view").map(String::as_str) != Some("list") {
             let base = format!("/p/t-{}", def.kind);
-            let keep = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
             blocks.push(Block::Chips(vec![
                 ("월간".into(), format!("{base}?view=month{keep}"), true),
                 ("목록".into(), format!("{base}?view=list{keep}"), false),
@@ -359,7 +391,6 @@ impl PageProvider for ListPage {
         }
         if def.kind == "schedule" {
             let base = format!("/p/t-{}", def.kind);
-            let keep = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
             blocks.push(Block::Chips(vec![
                 ("월간".into(), format!("{base}?view=month{keep}"), false),
                 ("목록".into(), format!("{base}?view=list{keep}"), true),
