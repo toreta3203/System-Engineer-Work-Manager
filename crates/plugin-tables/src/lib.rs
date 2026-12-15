@@ -36,17 +36,6 @@ fn is_calendar(kind: &str) -> bool {
     kind == "schedule"
 }
 
-pub const GCAL_NEW: &str = "https://calendar.google.com/calendar/r/eventedit";
-
-fn gcal_day(date: &str) -> String {
-    let p: Vec<&str> = date.split('-').collect();
-    if p.len() == 3 {
-        format!("https://calendar.google.com/calendar/r/day/{}/{}/{}", p[0], p[1].trim_start_matches('0'), p[2].trim_start_matches('0'))
-    } else {
-        "https://calendar.google.com/calendar/r".into()
-    }
-}
-
 /// 메뉴 순서: 장비, 작업 일정, 장애 이력
 fn defs() -> Vec<TableDef> {
     let mut v = xl::builtin_tables();
@@ -313,16 +302,15 @@ impl PageProvider for ListPage {
         let def = def_of(&self.kind).ok_or_else(|| QueryError("표 정의 없음".into()))?;
         let customer = params.get("customer").cloned().unwrap_or_default();
         let mut rows = rows_of(q, &def.kind)?;
-        let add = if is_calendar(&def.kind) {
-            ("구글 캘린더에서 추가".to_string(), GCAL_NEW.to_string())
-        } else {
-            (format!("{} 추가", def.label), format!("/a/row-new?kind={}", def.kind))
-        };
-        let mut blocks = vec![Block::Actions(vec![add, ("검색".into(), format!("/search?kind={}", def.kind))])];
+        // 작업 일정은 구글 캘린더를 표시만 한다 (추가·수정은 다른 곳에서)
+        let mut actions = Vec::new();
+        if !is_calendar(&def.kind) {
+            actions.push((format!("{} 추가", def.label), format!("/a/row-new?kind={}", def.kind)));
+        }
+        actions.push(("검색".into(), format!("/search?kind={}", def.kind)));
+        let mut blocks = vec![Block::Actions(actions)];
         if is_calendar(&def.kind) {
-            blocks.push(Block::Text(
-                "구글 캘린더 일정을 10분마다 가져와요. 제목을 '[분류] 담당자 / 고객사 / 내용'으로 쓰면 분류·담당자·고객사로 이어지고, 검색에서 분류:기술지원, 담당자:홍길동 처럼 찾을 수 있어요.".into(),
-            ));
+            blocks.push(Block::Text("구글 캘린더 일정을 10분마다 가져와 표시만 해요.".into()));
         }
 
         let mut customers: BTreeMap<String, usize> = BTreeMap::new();
@@ -447,12 +435,12 @@ impl PageProvider for RowPage {
         };
         let def = def_of(&rec.kind);
         let label = def.as_ref().map(|d| d.label.clone()).unwrap_or_else(|| rec.kind.clone());
-        let edit = if is_calendar(&rec.kind) {
-            ("구글 캘린더에서 보기".to_string(), gcal_day(rec.fields.get("날짜").map(String::as_str).unwrap_or("")))
-        } else {
-            ("고치기".to_string(), format!("/a/row-edit?uid={}", url_encode(&uid)))
-        };
-        let mut blocks = vec![Block::Actions(vec![edit, (format!("{label} 목록"), format!("/p/t-{}", rec.kind))])];
+        let mut actions = Vec::new();
+        if !is_calendar(&rec.kind) {
+            actions.push(("고치기".to_string(), format!("/a/row-edit?uid={}", url_encode(&uid))));
+        }
+        actions.push((format!("{label} 목록"), format!("/p/t-{}", rec.kind)));
+        let mut blocks = vec![Block::Actions(actions)];
         let order: Vec<String> = rec.fields.get("_columns").map(|c| c.split('\u{1f}').map(String::from).collect()).unwrap_or_default();
         let mut props: Vec<(String, String)> = order
             .iter()

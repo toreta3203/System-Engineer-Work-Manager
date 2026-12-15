@@ -560,7 +560,7 @@ mod tests {
     async fn calendar_schedule_and_dashboard() {
         let (app, _dir) = test_app();
         let (_, b) = get(&app, "/p/t-schedule").await;
-        assert!(b.contains("주간 장비 점검") && b.contains("구글 캘린더에서 추가"));
+        assert!(b.contains("주간 장비 점검") && !b.contains("구글 캘린더에서 추가") && !b.contains("eventedit"));
         let hits = crate::app::search(&app, "customer:가나다전자", Some("schedule"), 50).unwrap();
         assert!(hits.iter().any(|h| h.record.title.ends_with("DB서버 정기 패치")));
         // 제목 양식의 분류·담당자로 찾기, 연차는 고객사로 잇지 않음
