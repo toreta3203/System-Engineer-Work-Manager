@@ -339,7 +339,7 @@ pub fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn date_days(s: &str) -> Option<i64> {
+pub fn date_days(s: &str) -> Option<i64> {
     if !is_date(s) {
         return None;
     }
@@ -347,7 +347,7 @@ fn date_days(s: &str) -> Option<i64> {
 }
 
 /// "12/20(금)" 같은 짧은 날짜와 남은 날
-fn due_label(due: &str, today: i64) -> String {
+pub fn due_label(due: &str, today: i64) -> String {
     let Some(d) = date_days(due) else { return due.to_string() };
     let wd = ["월", "화", "수", "목", "금", "토", "일"][(d + 3).rem_euclid(7) as usize];
     let short = format!("{}/{}({wd})", due[5..7].trim_start_matches('0'), due[8..10].trim_start_matches('0'));
@@ -361,6 +361,13 @@ fn due_label(due: &str, today: i64) -> String {
 
 fn rows(q: &dyn Query) -> Result<Vec<RecordSummary>, QueryError> {
     q.list(&ListFilter { kind: Some(KIND.into()), ..Default::default() }, ListOrder::Title, 5000)
+}
+
+/// 안 끝난 할 일 (마감 지난 것 → 마감 가까운 것 → 마감 없는 것). 알림에서도 쓴다.
+pub fn open_todos(q: &dyn Query) -> Result<Vec<RecordSummary>, QueryError> {
+    let mut v: Vec<RecordSummary> = rows(q)?.into_iter().filter(|r| !is_done(r)).collect();
+    sort_open(&mut v);
+    Ok(v)
 }
 
 fn is_done(r: &RecordSummary) -> bool {

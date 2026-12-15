@@ -9,6 +9,7 @@
 mod app;
 mod calendar;
 mod markdown;
+mod notify;
 mod views;
 
 use std::path::PathBuf;
@@ -146,6 +147,20 @@ fn serve(app: app::App) -> anyhow::Result<()> {
                 }
             });
         }
+
+        // Slack 알림: 1분마다 보낼 때가 되었는지 확인
+        let sl = app.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let a = sl.clone();
+                if let Err(e) = tokio::task::spawn_blocking(move || a.slack.tick(a.query(), ewm_core_api::unix_now())).await {
+                    tracing::error!("Slack 알림 작업 중단: {e}");
+                }
+            }
+        });
 
         let bg = app.clone();
         tokio::spawn(async move {

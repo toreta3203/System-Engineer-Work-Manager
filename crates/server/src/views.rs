@@ -545,7 +545,7 @@ pub fn not_found(app: &App) -> String {
     layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
 }
 
-pub fn settings(app: &App, cal_msg: Option<&str>) -> String {
+pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>) -> String {
     let st = app.indexer.status();
     let now = unix_now();
     let body = html! {
@@ -624,6 +624,8 @@ pub fn settings(app: &App, cal_msg: Option<&str>) -> String {
             }
         }
 
+        (slack_section(app, slack_msg, now))
+
         h2.section { "색인" }
         dl.props {
             dt { "마지막 실행" }
@@ -676,6 +678,72 @@ pub fn settings(app: &App, cal_msg: Option<&str>) -> String {
         p.muted { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 지워도 다시 만들 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
+}
+
+fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
+    let url = app.slack.url();
+    let s = app.slack.settings();
+    let st = app.slack.status();
+    let open = ewm_plugin_todo::open_todos(app.query()).map(|v| v.len()).unwrap_or(0);
+    html! {
+        h2.section #slack { "Slack 알림 (할 일)" }
+        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+        div.form {
+            dl.props {
+                dt { "연결" }
+                dd {
+                    @if let Some(u) = &url { span.ok { "연결됨" } " " span.path { (crate::notify::mask(u)) } }
+                    @else { span.muted { "주소 없음" } }
+                }
+                dt { "보내는 때" } dd { (if s.daily { "매일" } else { "평일(월~금)" }) " " (s.time_str()) " (한국 시간)" }
+                dt { "지금 안 끝난 할 일" } dd { (open) "개" @if open == 0 { span.muted { " (0개면 보내지 않아요)" } } }
+                dt { "마지막으로 보냄" } dd { @match s.last_sent { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
+                @if let Some(n) = &st.note { dt { "최근 결과" } dd { (n) } }
+                @if let Some(e) = &st.error { dt { "오류" } dd.bad { (e) } }
+            }
+            form method="post" action="/settings/slack" {
+                input type="hidden" name="op" value="url";
+                label.field {
+                    span.label { "Slack Incoming Webhook 주소" }
+                    input type="password" name="url" placeholder="https://hooks.slack.com/services/…" autocomplete="off" required;
+                    span.help { "Slack → 앱 'Incoming Webhooks' → 채널을 고르고 만든 웹후크 주소. 이 Mac mini에만 저장돼요." }
+                }
+                div.actions { button.btn type="submit" { "주소 저장" } }
+            }
+            form method="post" action="/settings/slack" {
+                input type="hidden" name="op" value="schedule";
+                label.field {
+                    span.label { "보내는 시각" }
+                    input type="time" name="time" value=(s.time_str()) required;
+                }
+                label.field {
+                    span.label { "요일" }
+                    select name="days" {
+                        option value="weekdays" selected[!s.daily] { "평일(월~금)" }
+                        option value="daily" selected[s.daily] { "매일" }
+                    }
+                }
+                label.field {
+                    span.label { "메시지 속 링크 주소" }
+                    input type="text" name="link" value=(s.link) placeholder="https://<기기 이름>.ts.net" autocomplete="off";
+                    span.help { "메시지 끝의 'EWM 할 일 열기' 링크. 비우면 링크를 넣지 않아요." }
+                }
+                div.actions { button.btn.secondary type="submit" { "시각 저장" } }
+            }
+            @if url.is_some() {
+                div.actions {
+                    form method="post" action="/settings/slack" {
+                        input type="hidden" name="op" value="test";
+                        button.btn.secondary type="submit" { "테스트 보내기" }
+                    }
+                    form method="post" action="/settings/slack" onsubmit="return confirm('Slack 연결을 끊을까요? 저장된 웹후크 주소를 지웁니다.')" {
+                        input type="hidden" name="op" value="remove";
+                        button.btn.secondary type="submit" { "연결 끊기" }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

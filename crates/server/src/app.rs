@@ -30,6 +30,8 @@ pub struct App {
     pub plugins: Vec<PluginStatus>,
     pub writer: FsWriter,
     pub calendars: Calendars,
+    /// Slack 알림 (안 끝난 할 일)
+    pub slack: crate::notify::Slack,
     /// OneDrive 자동 정리 (설정에 `[organizer]` 가 있을 때)
     pub organizer: Option<Arc<ewm_organizer::Service>>,
 }
@@ -72,9 +74,10 @@ impl App {
         let indexer = Indexer::new(&cfg.sources, &registry.adapter_factories, store.clone(), bus);
         let writer = FsWriter::new(&cfg.sources, &cfg.data_dir);
         let calendars = Calendars::new(&cfg);
+        let slack = crate::notify::Slack::new(&cfg.data_dir);
         // 끈 플러그인이면 주기 실행도 하지 않는다.
         let organizer = organizer.filter(|_| !cfg.plugins.disabled.iter().any(|d| d == ewm_plugin_organizer::ID));
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, organizer })
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, organizer })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -93,6 +96,7 @@ pub fn router(app: Shared) -> Router {
         .route("/settings", get(settings))
         .route("/settings/reindex", post(reindex))
         .route("/settings/calendar", post(calendar_settings))
+        .route("/settings/slack", post(slack_settings))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
@@ -254,7 +258,8 @@ async fn action_submit(
 
 async fn settings(State(app): State<Shared>, Q(p): Q<BTreeMap<String, String>>) -> Html<String> {
     let msg = p.get("cal").cloned();
-    Html(blocking(&app, move |a| views::settings(a, msg.as_deref())).await)
+    let slack_msg = p.get("slack").cloned();
+    Html(blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref())).await)
 }
 
 #[derive(Deserialize)]
@@ -310,6 +315,52 @@ async fn calendar_settings(State(app): State<Shared>, headers: HeaderMap, Form(f
     })
     .await;
     Redirect::to(&format!("/settings?cal={}#calendar", ewm_core_api::url_encode(&msg))).into_response()
+}
+
+#[derive(Deserialize)]
+struct SlackForm {
+    /// url, schedule, test, remove
+    op: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    days: String,
+    #[serde(default)]
+    link: String,
+}
+
+async fn slack_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<SlackForm>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let msg = blocking(&app, move |a| {
+        let r: Result<String, String> = match f.op.as_str() {
+            "url" => a.slack.set_url(Some(&f.url)).map(|_| "웹후크 주소를 저장했어요".to_string()),
+            "remove" => a.slack.set_url(None).map(|_| "Slack 연결을 끊었어요".to_string()),
+            "test" => a.slack.send_test(a.query(), ewm_core_api::unix_now()),
+            "schedule" => (|| {
+                let mut s = a.slack.settings();
+                s.minute = crate::notify::parse_time(&f.time).ok_or("시각은 HH:MM 형식이에요.")?;
+                s.daily = f.days == "daily";
+                let link = f.link.trim().trim_end_matches('/');
+                if !link.is_empty() && !link.starts_with("https://") {
+                    return Err("링크 주소는 https:// 로 시작해야 해요.".to_string());
+                }
+                s.link = link.to_string();
+                a.slack.save_settings(&s)?;
+                Ok(format!("{} {}에 보내도록 저장했어요", if s.daily { "매일" } else { "평일" }, s.time_str()))
+            })(),
+            _ => Err("알 수 없는 요청".into()),
+        };
+        match r {
+            Ok(m) => m,
+            Err(e) => format!("오류: {e}"),
+        }
+    })
+    .await;
+    Redirect::to(&format!("/settings?slack={}#slack", ewm_core_api::url_encode(&msg))).into_response()
 }
 
 /// 검색 (명령줄 도구와 화면이 같이 쓴다).
@@ -669,5 +720,41 @@ mod tests {
         // 다른 문서의 체크 상자는 할 일로 잡지 않는다
         assert!(app.query().count(Some("todo")).unwrap() == 1);
         assert!(app.query().count(Some("doc")).unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn slack_settings_store_url_secretly() {
+        let (app, dir) = test_app();
+        let (_, b) = get(&app, "/settings").await;
+        assert!(b.contains("Slack 알림 (할 일)") && b.contains("주소 없음") && b.contains("평일(월~금) 09:00"));
+
+        let (s, _, _) = post(&app, "/settings/slack", &[("op", "url"), ("url", "https://hooks.slack.com/services/T/B/x")], Some("https://evil.example")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (_, loc, _) = post(&app, "/settings/slack", &[("op", "url"), ("url", "https://evil.example/hook")], None).await;
+        assert!(loc.contains("slack=%EC%98%A4%EB%A5%98"), "{loc}"); // 오류
+        // 주소가 없으면 테스트 보내기는 오류
+        let (_, loc, _) = post(&app, "/settings/slack", &[("op", "test")], None).await;
+        assert!(loc.contains("slack=%EC%98%A4%EB%A5%98"));
+
+        let secret = "https://hooks.slack.com/services/T000/B000/TOPSECRET";
+        post(&app, "/settings/slack", &[("op", "url"), ("url", secret)], None).await;
+        assert_eq!(std::fs::read_to_string(dir.path().join("data/secrets/slack.url")).unwrap(), secret);
+        let (_, b) = get(&app, "/settings").await;
+        assert!(b.contains("연결됨") && !b.contains("TOPSECRET"));
+
+        post(&app, "/settings/slack", &[("op", "schedule"), ("time", "08:30"), ("days", "daily"), ("link", "https://ewm.example.ts.net/")], None).await;
+        let s = app.slack.settings();
+        assert_eq!((s.time_str().as_str(), s.daily, s.link.as_str()), ("08:30", true, "https://ewm.example.ts.net"));
+        let (_, loc, _) = post(&app, "/settings/slack", &[("op", "schedule"), ("time", "25:00"), ("days", "daily")], None).await;
+        assert!(loc.contains("slack=%EC%98%A4%EB%A5%98"));
+
+        // 안 끝난 할 일이 없으면 보내지 않고 그날은 확인한 것으로 남긴다 (네트워크 안 씀)
+        post(&app, "/settings/slack", &[("op", "schedule"), ("time", "00:00"), ("days", "daily")], None).await;
+        app.slack.tick(app.query(), ewm_core_api::unix_now());
+        assert!(app.slack.status().note.unwrap_or_default().contains("보내지 않았어요"));
+        assert!(app.slack.settings().last_sent.is_none());
+
+        post(&app, "/settings/slack", &[("op", "remove")], None).await;
+        assert!(!dir.path().join("data/secrets/slack.url").exists());
     }
 }
