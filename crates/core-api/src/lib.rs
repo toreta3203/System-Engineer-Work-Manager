@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 /// 현재 코어 API 버전 (major, minor).
 /// - 1.1: 원본 쓰기(`SourceWriter`), 입력 화면(`ActionProvider`, `Block::Form`, `Block::Notice`) 추가
 /// - 1.2: 입력 칸 `FieldKind::Checkbox` 추가
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 2 };
+/// - 1.3: 체크 목록 `CardContent::Checklist`, `Block::Checklist` 추가
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 3 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -191,6 +192,38 @@ pub enum CardContent {
     /// 일정처럼 한 줄씩 읽는 목록. 대시보드 한 줄 전체 폭을 쓴다.
     /// 한 줄 = `subtitle`(날짜·시간, 앞에 고정 폭) + `title` + `badge`(상태).
     Timeline(Vec<Item>),
+    /// 체크 목록 (1.3). 한 줄 입력으로 추가, 체크로 완료.
+    Checklist(Checklist),
+}
+
+/// 체크 목록 (1.3). 할 일처럼 화면에서 바로 추가·완료하는 목록.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checklist {
+    /// 한 줄 추가 칸. `POST <action>` 으로 `text` 와 `hidden` 값을 보낸다.
+    pub add: Option<QuickAdd>,
+    pub items: Vec<CheckItem>,
+    /// 목록이 비었을 때 문구
+    pub empty: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuickAdd {
+    pub action: String,
+    pub placeholder: String,
+    pub hidden: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckItem {
+    pub title: String,
+    /// 마감일·고객사 같은 보조 정보
+    pub subtitle: Option<String>,
+    pub done: bool,
+    /// 강조 (마감 지남)
+    pub alert: bool,
+    /// 체크하면 `POST <action>` 으로 `hidden` 값을 보낸다.
+    pub action: String,
+    pub hidden: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +253,8 @@ pub enum Block {
     Notice { tone: String, text: String },
     /// 월 달력 (1.1). 칸은 일요일부터 7개씩.
     Calendar(CalendarView),
+    /// 체크 목록 (1.3)
+    Checklist(Checklist),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -522,10 +557,10 @@ mod tests {
 
     #[test]
     fn version_compat() {
-        let core = ApiVersion { major: 1, minor: 2 };
+        let core = ApiVersion { major: 1, minor: 3 };
         assert!(core.satisfies(ApiVersion { major: 1, minor: 0 }));
-        assert!(core.satisfies(ApiVersion { major: 1, minor: 2 }));
-        assert!(!core.satisfies(ApiVersion { major: 1, minor: 3 }));
+        assert!(core.satisfies(ApiVersion { major: 1, minor: 3 }));
+        assert!(!core.satisfies(ApiVersion { major: 1, minor: 4 }));
         assert!(!core.satisfies(ApiVersion { major: 2, minor: 0 }));
     }
 

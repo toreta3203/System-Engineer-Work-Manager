@@ -1,0 +1,10 @@
+[package]
+name = "ewm-plugin-todo"
+description = "할 일 플러그인: Obsidian Tasks 형식 체크 목록(할일.md) 읽기·추가·완료, 대시보드 카드"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ewm-core-api.workspace = true
+ewm-adapter-ical.workspace = true

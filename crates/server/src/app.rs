@@ -41,6 +41,7 @@ pub fn builtin_plugins(organizer: Option<Arc<ewm_organizer::Service>>) -> Vec<Bo
     vec![
         Box::new(ewm_plugin_knowledge::KnowledgePlugin),
         Box::new(ewm_plugin_tables::TablesPlugin),
+        Box::new(ewm_plugin_todo::TodoPlugin),
         Box::new(ewm_plugin_authoring::AuthoringPlugin),
         Box::new(ewm_plugin_organizer::OrganizerPlugin::new(organizer)),
     ]
@@ -346,10 +347,11 @@ mod tests {
         copy_dir(&samples.join("vault"), &dir.path().join("vault"));
         copy_dir(&samples.join("excel"), &dir.path().join("excel"));
         copy_dir(&samples.join("calendar"), &dir.path().join("calendar"));
+        std::fs::create_dir_all(dir.path().join("todo")).unwrap();
         let cfg_path = dir.path().join("config.toml");
         std::fs::write(
             &cfg_path,
-            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\" }\n[[sources]]\nid = \"excel\"\nadapter = \"excel\"\npath = \"excel\"\n[[sources]]\nid = \"calendar\"\nadapter = \"ical\"\npath = \"calendar\"\n",
+            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\" }\n[[sources]]\nid = \"excel\"\nadapter = \"excel\"\npath = \"excel\"\n[[sources]]\nid = \"calendar\"\nadapter = \"ical\"\npath = \"calendar\"\n[[sources]]\nid = \"todo\"\nadapter = \"todo\"\npath = \"todo\"\n",
         )
         .unwrap();
         let cfg = Config::load(&cfg_path).unwrap();
@@ -583,5 +585,65 @@ mod tests {
         assert!(app.calendars.url("calendar").is_some());
         app.calendars.set_url("calendar", None).unwrap();
         assert!(app.calendars.url("calendar").is_none());
+    }
+
+    #[tokio::test]
+    async fn todo_add_check_and_search() {
+        let (app, dir) = test_app();
+        let (_, b) = get(&app, "/").await;
+        assert!(b.contains("할 일") && b.contains("남은 할 일이 없어요") && b.contains("action=\"/a/todo-add\""));
+
+        // 다른 사이트에서 보낸 요청은 거절
+        let (s, _, _) = post(&app, "/a/todo-add", &[("text", "x")], Some("https://evil.example")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        // 대시보드 한 줄 추가 (파일이 없으면 만든다)
+        let (s, loc, _) = post(&app, "/a/todo-add", &[("text", "보고서 보내기"), ("back", "/")], Some("https://ewm.test")).await;
+        assert_eq!((s, loc.as_str()), (StatusCode::SEE_OTHER, "/"));
+        // 메뉴에서 마감일·고객사와 함께 추가, 바깥 주소로는 돌아가지 않음
+        let (_, loc, _) = post(
+            &app,
+            "/a/todo-add",
+            &[("text", "패치 계획 공유"), ("due", "2020-01-02"), ("customer", "가나다 전자"), ("back", "https://evil.example")],
+            None,
+        )
+        .await;
+        assert_eq!(loc, "/");
+        let file = dir.path().join("todo/할일.md");
+        let c = std::fs::read_to_string(&file).unwrap();
+        assert!(c.contains("- [ ] 보고서 보내기\n- [ ] 패치 계획 공유 📅 2020-01-02 #가나다_전자\n"), "{c}");
+
+        // 마감 지난 것이 먼저, 강조
+        let (_, b) = get(&app, "/").await;
+        let (p1, p2) = (b.find("패치 계획 공유").unwrap(), b.find("보고서 보내기").unwrap());
+        assert!(p1 < p2 && b.contains("check alert") && b.contains("할 일 · 2"));
+        let hits = search(&app, "고객사:가나다", Some("todo"), 10).unwrap();
+        assert_eq!(hits.len(), 1);
+
+        // 체크로 완료 → 완료 목록, 다시 누르면 완료 취소
+        let rec = app.query().get("todo:할일.md:5").unwrap().unwrap();
+        let key = rec.fields["_key"].clone();
+        let (_, loc, _) =
+            post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &key), ("back", "/p/todo")], None).await;
+        assert_eq!(loc, "/p/todo");
+        let c = std::fs::read_to_string(&file).unwrap();
+        assert!(c.contains("- [x] 보고서 보내기 ✅ "), "{c}");
+        let (_, b) = get(&app, "/p/todo?show=done").await;
+        assert!(b.contains("보고서 보내기") && !b.contains("패치 계획 공유") && b.contains("완료 1"));
+        let rec = app.query().get("todo:할일.md:5").unwrap().unwrap();
+        assert_eq!(rec.fields["상태"], "완료");
+        let done_key = rec.fields["_key"].clone();
+        post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &done_key)], None).await;
+        assert!(std::fs::read_to_string(&file).unwrap().contains("- [ ] 보고서 보내기\n"));
+
+        // 오래된 키로는 바꾸지 않는다
+        let (s, _, b) = post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &done_key)], None).await;
+        assert!(s == StatusCode::OK && b.contains("찾지 못했어요"), "{b}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("- [ ] 보고서 보내기\n"));
+        // 원본 폴더 밖 경로는 거절
+        let (_, _, b) = post(&app, "/a/todo-toggle", &[("path", "../config.toml"), ("line", "0"), ("key", "x")], None).await;
+        assert!(b.contains("tone-critical"));
+        // 덮어쓰기 전 백업
+        assert!(dir.path().join("data/backups/todo").exists());
     }
 }

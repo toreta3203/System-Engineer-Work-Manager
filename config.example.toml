@@ -47,6 +47,13 @@ adapter = "ical"
 path = "samples/calendar"
 # options = { refresh_minutes = "10" }
 
+# 할 일 (대시보드 '할 일' 카드, 메뉴 '할 일'). 이 폴더의 할일.md 에 Obsidian Tasks 형식으로 저장합니다.
+# 처음 추가할 때 파일을 만듭니다. Obsidian에서도 보려면 vault 안 폴더로 바꾸면 됩니다.
+[[sources]]
+id = "todo"
+adapter = "todo"
+path = "~/ewm/data/todo"
+
 [plugins]
 # 끌 플러그인 ID 목록. 예: disabled = ["authoring"]  (knowledge, tables, authoring, organizer)
 disabled = []

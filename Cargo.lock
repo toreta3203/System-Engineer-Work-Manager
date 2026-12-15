@@ -568,6 +568,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ewm-plugin-todo"
+version = "0.1.0"
+dependencies = [
+ "ewm-adapter-ical",
+ "ewm-core-api",
+]
+
+[[package]]
 name = "ewm-server"
 version = "0.1.0"
 dependencies = [
@@ -584,6 +592,7 @@ dependencies = [
  "ewm-plugin-knowledge",
  "ewm-plugin-organizer",
  "ewm-plugin-tables",
+ "ewm-plugin-todo",
  "http-body-util",
  "maud",
  "pulldown-cmark",

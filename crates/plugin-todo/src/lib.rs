@@ -1,0 +1,756 @@
+//! 할 일 플러그인.
+//!
+//! - 저장: 원본(`adapter = "todo"`) 폴더의 `할일.md` 체크 목록. Obsidian Tasks 형식이라
+//!   나중에 vault 안으로 옮겨도 Obsidian에서 그대로 읽힌다.
+//!   `- [ ] 내용 📅 2026-12-20 #고객사` , 완료하면 `- [x] 내용 … ✅ 2026-12-15`
+//! - 대시보드: 미완료 할 일 카드 (한 줄 추가, 체크로 완료, 마감 지난 것 강조)
+//! - 메뉴 `/p/todo`: 할 일 / 완료 / 전체, 고객사로 좁히기, 마감일·고객사 넣어 추가, 완료 취소
+//! - 쓰기는 모두 코어의 `SourceWriter`(경로 검사·충돌 확인·백업·임시 파일 교체)를 거친다.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use ewm_adapter_ical::{civil_from_days, days_from_civil};
+use ewm_core_api::*;
+
+pub struct TodoPlugin;
+
+pub const ID: &str = "todo";
+pub const KIND: &str = "todo";
+pub const ADAPTER: &str = "todo";
+/// 할 일을 적는 파일 (원본 폴더 안)
+pub const FILE: &str = "할일.md";
+const NEW_FILE_HEAD: &str = "# 할 일\n\nEWM(업무 관리)에서 추가·완료한 할 일이에요. Obsidian Tasks 형식이라 Obsidian에서도 체크할 수 있어요.\n\n";
+const CARD_MAX: usize = 8;
+
+impl Plugin for TodoPlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest {
+            id: ID.into(),
+            name: "할 일".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            requires_api: ApiVersion { major: 1, minor: 3 },
+        }
+    }
+
+    fn register(&self, reg: &mut Registry) {
+        reg.add_adapter_factory(Box::new(TodoFactory));
+        reg.add_menu(MenuItem { title: "할 일".into(), path: "/p/todo".into(), order: 25, mobile_tab: false });
+        reg.add_kind(KindInfo {
+            kind: KIND.into(),
+            label: "할 일".into(),
+            detail_href: "/p/todo?show=all&uid={uid}".into(),
+            search_tab: true,
+        });
+        reg.add_page("todo", Box::new(TodoPage));
+        reg.add_action("todo-add", Box::new(TodoAdd));
+        reg.add_action("todo-toggle", Box::new(TodoToggle));
+        reg.add_dashboard_card(15, Box::new(TodoCard));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 형식
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Task {
+    /// 파일 안 줄 번호 (0부터)
+    pub line: usize,
+    pub done: bool,
+    pub text: String,
+    pub due: Option<String>,
+    pub done_on: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl Task {
+    /// 첫 태그를 고객사로 본다 (`#애큐온_저축은행` → "애큐온 저축은행").
+    pub fn customer(&self) -> Option<String> {
+        self.tags.first().map(|t| t.replace('_', " "))
+    }
+}
+
+/// `- [ ] ` / `- [x] ` 로 시작하는 줄이면 (완료 여부, 나머지).
+fn checkbox(line: &str) -> Option<(bool, &str)> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?;
+    let (done, rest) = if let Some(r) = rest.strip_prefix("[ ]") {
+        (false, r)
+    } else if let Some(r) = rest.strip_prefix("[x]").or_else(|| rest.strip_prefix("[X]")) {
+        (true, r)
+    } else {
+        return None;
+    };
+    if !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    Some((done, rest.trim()))
+}
+
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && s.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && s[5..7].parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
+        && s[8..10].parse::<u32>().is_ok_and(|d| (1..=31).contains(&d))
+}
+
+/// Obsidian Tasks 날짜 표시
+const DATE_MARKS: [&str; 6] = ["📅", "✅", "⏳", "🛫", "➕", "❌"];
+
+pub fn parse_task(line_no: usize, line: &str) -> Option<Task> {
+    let (done, rest) = checkbox(line)?;
+    let mut t = Task { line: line_no, done, ..Default::default() };
+    let mut words: Vec<&str> = Vec::new();
+    let toks: Vec<&str> = rest.split_whitespace().collect();
+    let mut i = 0;
+    while i < toks.len() {
+        let tok = toks[i];
+        // "📅 2026-12-20" 또는 "📅2026-12-20"
+        if let Some(mark) = DATE_MARKS.iter().find(|m| tok.starts_with(**m)) {
+            let glued = &tok[mark.len()..];
+            let (date, skip) = if !glued.is_empty() {
+                (glued, 1)
+            } else if let Some(n) = toks.get(i + 1) {
+                (*n, 2)
+            } else {
+                ("", 1)
+            };
+            if is_date(date) {
+                match *mark {
+                    "📅" => t.due = Some(date.to_string()),
+                    "✅" => t.done_on = Some(date.to_string()),
+                    _ => {}
+                }
+                i += skip;
+                continue;
+            }
+        }
+        if let Some(tag) = tok.strip_prefix('#') {
+            if !tag.is_empty() && !tag.starts_with('#') {
+                t.tags.push(tag.to_string());
+                i += 1;
+                continue;
+            }
+        }
+        words.push(tok);
+        i += 1;
+    }
+    t.text = words.join(" ");
+    if t.text.is_empty() && t.tags.is_empty() {
+        return None;
+    }
+    Some(t)
+}
+
+pub fn parse_file(content: &str) -> Vec<Task> {
+    content.lines().enumerate().filter_map(|(i, l)| parse_task(i, l)).collect()
+}
+
+/// 고객사를 태그로: 공백은 `_`, 태그에 못 쓰는 글자는 뺀다.
+pub fn customer_tag(c: &str) -> String {
+    c.trim()
+        .trim_start_matches('#')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .chars()
+        .filter(|ch| !matches!(ch, '#' | ',' | '.' | '[' | ']' | '(' | ')' | '"' | '\''))
+        .collect()
+}
+
+/// 새 할 일 한 줄 (줄 끝 없이).
+pub fn format_task(text: &str, due: Option<&str>, customer: Option<&str>) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut s = format!("- [ ] {text}");
+    if let Some(d) = due.filter(|d| is_date(d)) {
+        s.push_str(&format!(" 📅 {d}"));
+    }
+    if let Some(c) = customer.map(customer_tag).filter(|c| !c.is_empty()) {
+        s.push_str(&format!(" #{c}"));
+    }
+    s
+}
+
+/// 줄 내용 확인용 짧은 해시 (그사이 파일이 바뀌어 줄 번호가 밀렸는지 확인).
+pub fn line_key(line: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in line.trim().as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{:08x}", h as u32)
+}
+
+pub fn append_task(content: &str, line: &str) -> String {
+    let mut s = if content.is_empty() { NEW_FILE_HEAD.to_string() } else { content.to_string() };
+    if !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s.push_str(line);
+    s.push('\n');
+    s
+}
+
+/// `line_no` 줄(내용 해시 `key`)의 완료 상태를 뒤집는다. 줄이 밀렸으면 같은 내용의 줄을 찾는다.
+pub fn toggle_task(content: &str, line_no: usize, key: &str, today: &str) -> Result<String, String> {
+    let mut lines: Vec<String> = content.split_inclusive('\n').map(String::from).collect();
+    let matches = |l: &str| line_key(l) == key && checkbox(l).is_some();
+    let idx = if lines.get(line_no).is_some_and(|l| matches(l)) {
+        line_no
+    } else {
+        let found: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| matches(l)).map(|(i, _)| i).collect();
+        match found.as_slice() {
+            [i] => *i,
+            _ => return Err("그사이 할일.md 가 바뀌어서 그 줄을 찾지 못했어요. 목록을 새로 고친 뒤 다시 눌러 주세요.".into()),
+        }
+    };
+    let line = &lines[idx];
+    let (body, nl) = match line.strip_suffix("\r\n") {
+        Some(b) => (b, "\r\n"),
+        None => match line.strip_suffix('\n') {
+            Some(b) => (b, "\n"),
+            None => (line.as_str(), ""),
+        },
+    };
+    let indent_len = body.len() - body.trim_start().len();
+    let (indent, rest) = body.split_at(indent_len);
+    let (bullet, rest) = rest.split_at(2); // "- " 또는 "* "
+    let (done, _) = checkbox(body).ok_or("할 일 줄이 아니에요")?;
+    let rest = &rest[3..]; // "[ ]" / "[x]"
+    let new = if done {
+        // 완료 취소: ✅ 날짜 지우기
+        let toks: Vec<&str> = rest.split(' ').collect();
+        let mut out: Vec<&str> = Vec::new();
+        let mut i = 0;
+        while i < toks.len() {
+            if toks[i] == "✅" && toks.get(i + 1).is_some_and(|d| is_date(d)) {
+                i += 2;
+                continue;
+            }
+            if toks[i].starts_with("✅") && is_date(&toks[i]["✅".len()..]) {
+                i += 1;
+                continue;
+            }
+            out.push(toks[i]);
+            i += 1;
+        }
+        format!("{indent}{bullet}[ ]{}", out.join(" ").trim_end())
+    } else {
+        format!("{indent}{bullet}[x]{} ✅ {today}", rest.trim_end())
+    };
+    lines[idx] = format!("{new}{nl}");
+    Ok(lines.concat())
+}
+
+// ---------------------------------------------------------------------------
+// 어댑터 (색인)
+// ---------------------------------------------------------------------------
+
+pub struct TodoFactory;
+
+impl AdapterFactory for TodoFactory {
+    fn name(&self) -> &str {
+        ADAPTER
+    }
+    fn create(&self) -> Box<dyn Adapter> {
+        Box::new(TodoAdapter)
+    }
+}
+
+pub struct TodoAdapter;
+
+impl Adapter for TodoAdapter {
+    fn name(&self) -> &str {
+        ADAPTER
+    }
+
+    fn accepts(&self, rel_path: &Path) -> bool {
+        rel_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+    }
+
+    fn read(&self, ctx: &SourceContext, rel_path: &Path) -> Result<Vec<Record>, AdapterError> {
+        let full = ctx.root.join(rel_path);
+        let content = std::fs::read_to_string(&full)?;
+        let mtime = std::fs::metadata(&full)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let path = rel_path.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+        let raw: Vec<&str> = content.lines().collect();
+        Ok(parse_file(&content)
+            .into_iter()
+            .map(|t| {
+                let mut f = BTreeMap::new();
+                f.insert("상태".to_string(), if t.done { "완료" } else { "할 일" }.to_string());
+                if let Some(d) = &t.due {
+                    f.insert("마감".to_string(), d.clone());
+                    f.insert("_date".to_string(), d.clone());
+                }
+                if let Some(d) = &t.done_on {
+                    f.insert("완료일".to_string(), d.clone());
+                }
+                if let Some(c) = t.customer() {
+                    f.insert("고객사".to_string(), c.clone());
+                    f.insert("customer".to_string(), c);
+                }
+                f.insert("_line".to_string(), t.line.to_string());
+                f.insert("_key".to_string(), line_key(raw[t.line]));
+                let title = if t.text.is_empty() { t.tags.join(" ") } else { t.text.clone() };
+                let body = format!("{}\n{}", title, t.customer().unwrap_or_default());
+                Record {
+                    uid: format!("todo:{path}:{}", t.line + 1),
+                    kind: KIND.into(),
+                    title,
+                    body,
+                    tags: t.tags.clone(),
+                    fields: f,
+                    links: Vec::new(),
+                    source: SourceRef {
+                        source_id: ctx.source_id.clone(),
+                        path: path.clone(),
+                        location: Some(format!("{}행", t.line + 1)),
+                    },
+                    updated_at: mtime,
+                }
+            })
+            .collect())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 화면
+// ---------------------------------------------------------------------------
+
+fn today_days() -> i64 {
+    (unix_now() + 9 * 3600).div_euclid(86_400)
+}
+
+/// 오늘 날짜 (YYYY-MM-DD). 한국 시간(UTC+9) 기준.
+pub fn today() -> String {
+    let (y, m, d) = civil_from_days(today_days());
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn date_days(s: &str) -> Option<i64> {
+    if !is_date(s) {
+        return None;
+    }
+    Some(days_from_civil(s[0..4].parse().ok()?, s[5..7].parse().ok()?, s[8..10].parse().ok()?))
+}
+
+/// "12/20(금)" 같은 짧은 날짜와 남은 날
+fn due_label(due: &str, today: i64) -> String {
+    let Some(d) = date_days(due) else { return due.to_string() };
+    let wd = ["월", "화", "수", "목", "금", "토", "일"][(d + 3).rem_euclid(7) as usize];
+    let short = format!("{}/{}({wd})", due[5..7].trim_start_matches('0'), due[8..10].trim_start_matches('0'));
+    match d - today {
+        0 => format!("{short} 오늘"),
+        1 => format!("{short} 내일"),
+        n if n < 0 => format!("{short} {}일 지남", -n),
+        _ => short,
+    }
+}
+
+fn rows(q: &dyn Query) -> Result<Vec<RecordSummary>, QueryError> {
+    q.list(&ListFilter { kind: Some(KIND.into()), ..Default::default() }, ListOrder::Title, 5000)
+}
+
+fn is_done(r: &RecordSummary) -> bool {
+    r.fields.get("상태").map(String::as_str) == Some("완료")
+}
+
+/// 미완료: 마감 지난 것 → 마감 가까운 것 → 마감 없는 것 (파일 순서)
+fn sort_open(v: &mut [RecordSummary]) {
+    v.sort_by_key(|r| {
+        let due = r.fields.get("마감").and_then(|d| date_days(d)).unwrap_or(i64::MAX);
+        let line: usize = r.fields.get("_line").and_then(|l| l.parse().ok()).unwrap_or(0);
+        (due, r.source.path.clone(), line)
+    });
+}
+
+/// 완료: 최근 완료한 것부터
+fn sort_done(v: &mut [RecordSummary]) {
+    v.sort_by(|a, b| {
+        let da = a.fields.get("완료일").cloned().unwrap_or_default();
+        let db = b.fields.get("완료일").cloned().unwrap_or_default();
+        db.cmp(&da)
+    });
+}
+
+fn check_item(r: &RecordSummary, today: i64, back: &str) -> CheckItem {
+    let due = r.fields.get("마감");
+    let done = is_done(r);
+    let mut sub = Vec::new();
+    if let Some(d) = due {
+        sub.push(due_label(d, today));
+    }
+    if let Some(c) = r.fields.get("고객사") {
+        sub.push(c.clone());
+    }
+    if done {
+        if let Some(d) = r.fields.get("완료일") {
+            sub.push(format!("완료 {d}"));
+        }
+    }
+    CheckItem {
+        title: r.title.clone(),
+        subtitle: (!sub.is_empty()).then(|| sub.join(" · ")),
+        done,
+        alert: !done && due.and_then(|d| date_days(d)).is_some_and(|d| d < today),
+        action: "/a/todo-toggle".into(),
+        hidden: vec![
+            ("path".into(), r.source.path.clone()),
+            ("line".into(), r.fields.get("_line").cloned().unwrap_or_default()),
+            ("key".into(), r.fields.get("_key").cloned().unwrap_or_default()),
+            ("back".into(), back.into()),
+        ],
+    }
+}
+
+struct TodoCard;
+
+impl DashboardCardProvider for TodoCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        let today = today_days();
+        let mut open: Vec<RecordSummary> = rows(q)?.into_iter().filter(|r| !is_done(r)).collect();
+        sort_open(&mut open);
+        let overdue = open
+            .iter()
+            .filter(|r| r.fields.get("마감").and_then(|d| date_days(d)).is_some_and(|d| d < today))
+            .count();
+        let total = open.len();
+        let items = open.iter().take(CARD_MAX).map(|r| check_item(r, today, "/")).collect();
+        Ok(Card {
+            title: if total == 0 { "할 일".into() } else { format!("할 일 · {total}") },
+            content: CardContent::Checklist(Checklist {
+                add: Some(QuickAdd {
+                    action: "/a/todo-add".into(),
+                    placeholder: "할 일 추가 (Enter)".into(),
+                    hidden: vec![("back".into(), "/".into())],
+                }),
+                items,
+                empty: "남은 할 일이 없어요.".into(),
+            }),
+            href: Some("/p/todo".into()),
+            tone: (overdue > 0).then(|| "warning".into()),
+        })
+    }
+}
+
+/// 고객사 입력 보기: 일정·장비·장애·할 일에 나온 고객사
+fn customer_options(q: &dyn Query) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for kind in ["schedule", "device", "incident", KIND] {
+        if let Ok(list) = q.list(&ListFilter { kind: Some(kind.into()), ..Default::default() }, ListOrder::Title, 5000) {
+            for r in list {
+                if let Some(c) = r.fields.get("고객사") {
+                    if !c.trim().is_empty() {
+                        set.insert(c.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn add_form(q: &dyn Query, values: &Params, back: &str) -> Form {
+    let v = |k: &str| values.get(k).cloned().unwrap_or_default();
+    Form {
+        action: "/a/todo-add".into(),
+        fields: vec![
+            FormField::new("text", "할 일", FieldKind::Text).value(v("text")).required().placeholder("예: KCB 정기점검 보고서 보내기"),
+            FormField::new("due", "마감일", FieldKind::Date).value(v("due")),
+            FormField::new("customer", "고객사", FieldKind::Suggest(customer_options(q)))
+                .value(v("customer"))
+                .help("고르거나 직접 입력. #태그로 저장돼 검색에서 고객사로 찾을 수 있어요."),
+            FormField::new("back", "", FieldKind::Hidden).value(back),
+        ],
+        submit: "추가".into(),
+        cancel: None,
+    }
+}
+
+struct TodoPage;
+
+impl PageProvider for TodoPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let today = today_days();
+        let show = params.get("show").map(String::as_str).unwrap_or("open");
+        let customer = params.get("customer").cloned().unwrap_or_default();
+        let all = rows(q)?;
+        let mut blocks = vec![Block::Form(add_form(q, &Params::new(), "/p/todo"))];
+
+        let n_open = all.iter().filter(|r| !is_done(r)).count();
+        let n_done = all.len() - n_open;
+        let cust = if customer.is_empty() { String::new() } else { format!("&customer={}", url_encode(&customer)) };
+        blocks.push(Block::Chips(vec![
+            (format!("할 일 {n_open}"), format!("/p/todo?show=open{cust}"), show == "open"),
+            (format!("완료 {n_done}"), format!("/p/todo?show=done{cust}"), show == "done"),
+            (format!("전체 {}", all.len()), format!("/p/todo?show=all{cust}"), show == "all"),
+        ]));
+
+        let mut customers: BTreeMap<String, usize> = BTreeMap::new();
+        for r in &all {
+            if let Some(c) = r.fields.get("고객사") {
+                *customers.entry(c.clone()).or_default() += 1;
+            }
+        }
+        if !customers.is_empty() {
+            let mut chips = vec![("전체".to_string(), format!("/p/todo?show={show}"), customer.is_empty())];
+            for (c, n) in &customers {
+                chips.push((format!("{c} {n}"), format!("/p/todo?show={show}&customer={}", url_encode(c)), *c == customer));
+            }
+            blocks.push(Block::Heading("고객사".into()));
+            blocks.push(Block::Chips(chips));
+        }
+
+        let keep = |r: &RecordSummary| customer.is_empty() || r.fields.get("고객사") == Some(&customer);
+        let mut open: Vec<RecordSummary> = all.iter().filter(|r| !is_done(r) && keep(r)).cloned().collect();
+        let mut done: Vec<RecordSummary> = all.iter().filter(|r| is_done(r) && keep(r)).cloned().collect();
+        sort_open(&mut open);
+        sort_done(&mut done);
+        let back = format!("/p/todo?show={show}{cust}");
+        let list = |v: &[RecordSummary], empty: &str| {
+            Block::Checklist(Checklist {
+                add: None,
+                items: v.iter().map(|r| check_item(r, today, &back)).collect(),
+                empty: empty.into(),
+            })
+        };
+        if show != "done" {
+            if show == "all" {
+                blocks.push(Block::Heading(format!("할 일 {}", open.len())));
+            }
+            blocks.push(list(&open, "남은 할 일이 없어요."));
+        }
+        if show != "open" {
+            if show == "all" {
+                blocks.push(Block::Heading(format!("완료 {}", done.len())));
+            }
+            blocks.push(list(&done, "완료한 할 일이 없어요."));
+        }
+        blocks.push(Block::Text(format!(
+            "할 일은 원본 폴더의 {FILE} 에 Obsidian Tasks 형식(- [ ] 내용 📅 날짜 #고객사)으로 저장돼요. 체크하면 완료, 완료 목록에서 다시 누르면 완료 취소예요."
+        )));
+        Ok(PageView { title: "할 일".into(), blocks })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 쓰기
+// ---------------------------------------------------------------------------
+
+fn todo_source(w: &dyn SourceWriter) -> Option<String> {
+    w.sources().into_iter().find(|s| s.adapter == ADAPTER).map(|s| s.id)
+}
+
+/// 저장 뒤 돌아갈 주소 (이 서버 안의 경로만)
+fn safe_back(b: Option<&String>) -> String {
+    match b {
+        Some(b) if b.starts_with('/') && !b.starts_with("//") && !b.contains('\\') && !b.contains("://") => b.clone(),
+        _ => "/".into(),
+    }
+}
+
+fn notice(tone: &str, text: impl Into<String>) -> Block {
+    Block::Notice { tone: tone.into(), text: text.into() }
+}
+
+fn no_source_page() -> PageView {
+    PageView {
+        title: "할 일".into(),
+        blocks: vec![notice(
+            "critical",
+            "설정 파일에 할 일 원본이 없어요. config.toml 에 [[sources]] id = \"todo\", adapter = \"todo\", path = \"~/ewm/data/todo\" 를 넣어 주세요.",
+        )],
+    }
+}
+
+fn write_err(e: WriteError) -> String {
+    match e {
+        WriteError::Conflict(_) => "그사이 다른 곳에서 할일.md 가 바뀌었어요. 다시 시도해 주세요.".into(),
+        WriteError::Locked(_) => "다른 곳에서 할일.md 를 열고 있어요.".into(),
+        e => e.to_string(),
+    }
+}
+
+/// 파일 읽기 (없으면 빈 내용, 버전 None)
+fn load(w: &dyn SourceWriter, sid: &str, path: &str) -> Result<(String, Option<FileVersion>), String> {
+    match w.read(sid, path) {
+        Ok((bytes, v)) => Ok((String::from_utf8_lossy(&bytes).into_owned(), Some(v))),
+        Err(WriteError::NotFound(_)) => Ok((String::new(), None)),
+        Err(e) => Err(write_err(e)),
+    }
+}
+
+struct TodoAdd;
+
+impl TodoAdd {
+    fn page(ctx: &ActionCtx, form: &Params, msg: Option<Block>) -> PageView {
+        let back = safe_back(form.get("back"));
+        let mut blocks = Vec::new();
+        blocks.extend(msg);
+        let mut f = add_form(ctx.query, form, &back);
+        f.cancel = Some(back);
+        blocks.push(Block::Form(f));
+        PageView { title: "할 일 추가".into(), blocks }
+    }
+}
+
+impl ActionProvider for TodoAdd {
+    fn render(&self, ctx: &ActionCtx, params: &Params) -> Result<PageView, QueryError> {
+        if todo_source(ctx.writer).is_none() {
+            return Ok(no_source_page());
+        }
+        Ok(Self::page(ctx, params, None))
+    }
+
+    fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
+        let Some(sid) = todo_source(ctx.writer) else { return Ok(ActionResult::Page(no_source_page())) };
+        let text = form.get("text").map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        // 줄 앞에 체크 상자 표시를 직접 쓴 경우 떼어 낸다
+        let text = text.trim_start_matches("- [ ]").trim_start_matches("- [x]").trim().to_string();
+        if text.is_empty() {
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "할 일을 적어 주세요.")))));
+        }
+        if text.chars().count() > 300 {
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "300자 안으로 적어 주세요.")))));
+        }
+        let due = form.get("due").map(|d| d.trim()).filter(|d| !d.is_empty());
+        if due.is_some_and(|d| !is_date(d)) {
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "마감일은 YYYY-MM-DD 형식이에요.")))));
+        }
+        let customer = form.get("customer").map(|c| c.trim()).filter(|c| !c.is_empty());
+        let line = format_task(&text, due, customer);
+        let (content, version) = match load(ctx.writer, &sid, FILE) {
+            Ok(x) => x,
+            Err(e) => return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("critical", e))))),
+        };
+        let new = append_task(&content, &line);
+        match ctx.writer.write(&sid, FILE, new.as_bytes(), version.as_ref()) {
+            Ok(_) => Ok(ActionResult::Saved { redirect: safe_back(form.get("back")) }),
+            Err(e) => Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("critical", write_err(e)))))),
+        }
+    }
+}
+
+struct TodoToggle;
+
+impl ActionProvider for TodoToggle {
+    fn render(&self, _ctx: &ActionCtx, _params: &Params) -> Result<PageView, QueryError> {
+        Ok(PageView {
+            title: "할 일".into(),
+            blocks: vec![
+                notice("warning", "체크는 할 일 목록에서 눌러 주세요."),
+                Block::Actions(vec![("할 일 목록".into(), "/p/todo".into())]),
+            ],
+        })
+    }
+
+    fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
+        let Some(sid) = todo_source(ctx.writer) else { return Ok(ActionResult::Page(no_source_page())) };
+        let back = safe_back(form.get("back"));
+        let fail = |msg: String| {
+            Ok(ActionResult::Page(PageView {
+                title: "할 일".into(),
+                blocks: vec![notice("critical", msg), Block::Actions(vec![("돌아가기".into(), back.clone())])],
+            }))
+        };
+        let path = form.get("path").cloned().unwrap_or_default();
+        let line: usize = match form.get("line").and_then(|l| l.parse().ok()) {
+            Some(l) => l,
+            None => return fail("어느 할 일인지 알 수 없어요.".into()),
+        };
+        let key = form.get("key").cloned().unwrap_or_default();
+        let (content, version) = match load(ctx.writer, &sid, &path) {
+            Ok((c, Some(v))) => (c, v),
+            Ok((_, None)) => return fail("할일.md 파일이 없어요.".into()),
+            Err(e) => return fail(e),
+        };
+        let new = match toggle_task(&content, line, &key, &today()) {
+            Ok(n) => n,
+            Err(e) => return fail(e),
+        };
+        match ctx.writer.write(&sid, &path, new.as_bytes(), Some(&version)) {
+            Ok(_) => Ok(ActionResult::Saved { redirect: back }),
+            Err(e) => fail(write_err(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_tasks() {
+        let t = parse_task(3, "- [ ] KCB 보고서 보내기 📅 2026-12-20 #KCB").unwrap();
+        assert_eq!((t.line, t.done, t.text.as_str()), (3, false, "KCB 보고서 보내기"));
+        assert_eq!(t.due.as_deref(), Some("2026-12-20"));
+        assert_eq!(t.customer().as_deref(), Some("KCB"));
+        let t = parse_task(0, "  * [x] 패치 📅2026-12-01 ✅ 2026-12-02 #애큐온_저축은행").unwrap();
+        assert!(t.done);
+        assert_eq!(t.text, "패치");
+        assert_eq!(t.done_on.as_deref(), Some("2026-12-02"));
+        assert_eq!(t.customer().as_deref(), Some("애큐온 저축은행"));
+        assert!(parse_task(0, "- 그냥 목록").is_none());
+        assert!(parse_task(0, "- [ ]").is_none());
+        assert!(parse_task(0, "- [ ]붙음").is_none());
+        // 날짜가 아니면 글자로 둔다
+        assert_eq!(parse_task(0, "- [ ] 📅 내일").unwrap().text, "📅 내일");
+        assert!(is_date("2026-12-31") && !is_date("2026-13-01") && !is_date("2026-1-01"));
+    }
+
+    #[test]
+    fn format_and_append() {
+        assert_eq!(format_task("  보고서   보내기 ", Some("2026-12-20"), Some("애큐온 저축은행")), "- [ ] 보고서 보내기 📅 2026-12-20 #애큐온_저축은행");
+        assert_eq!(format_task("x", Some("12/20"), None), "- [ ] x");
+        let c = append_task("", "- [ ] a");
+        assert!(c.starts_with("# 할 일\n") && c.ends_with("- [ ] a\n"));
+        assert_eq!(append_task("# t\n- [ ] a", "- [ ] b"), "# t\n- [ ] a\n- [ ] b\n");
+    }
+
+    #[test]
+    fn toggle_done_and_back() {
+        let c = "# 할 일\n- [ ] a 📅 2026-12-20 #KCB\n- [ ] b\n";
+        let key = line_key("- [ ] b");
+        let done = toggle_task(c, 2, &key, "2026-12-15").unwrap();
+        assert_eq!(done, "# 할 일\n- [ ] a 📅 2026-12-20 #KCB\n- [x] b ✅ 2026-12-15\n");
+        let key2 = line_key("- [x] b ✅ 2026-12-15");
+        let undone = toggle_task(&done, 2, &key2, "2026-12-16").unwrap();
+        assert_eq!(undone, c);
+        // 줄이 밀려도 같은 내용이면 찾는다
+        let shifted = format!("새 줄\n{c}");
+        let r = toggle_task(&shifted, 2, &key, "2026-12-15").unwrap();
+        assert!(r.contains("- [x] b ✅ 2026-12-15"));
+        // 내용이 바뀌었으면 거절
+        assert!(toggle_task("- [ ] c\n", 0, &key, "2026-12-15").is_err());
+        // CRLF 유지
+        let crlf = "- [ ] a\r\n- [ ] b\r\n";
+        assert_eq!(toggle_task(crlf, 0, &line_key("- [ ] a"), "2026-12-15").unwrap(), "- [x] a ✅ 2026-12-15\r\n- [ ] b\r\n");
+    }
+
+    #[test]
+    fn back_is_local_only() {
+        assert_eq!(safe_back(Some(&"/p/todo?show=done".to_string())), "/p/todo?show=done");
+        for b in ["//evil.com", "https://evil.com", "javascript:x", "/\\evil"] {
+            assert_eq!(safe_back(Some(&b.to_string())), "/");
+        }
+    }
+
+    #[test]
+    fn due_labels() {
+        let today = days_from_civil(2026, 12, 15); // 화요일
+        assert_eq!(due_label("2026-12-15", today), "12/15(화) 오늘");
+        assert_eq!(due_label("2026-12-16", today), "12/16(수) 내일");
+        assert_eq!(due_label("2026-12-13", today), "12/13(일) 2일 지남");
+        assert_eq!(due_label("2026-12-25", today), "12/25(금)");
+    }
+}

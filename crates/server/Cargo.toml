@@ -16,6 +16,7 @@ ewm-adapter-obsidian.workspace = true
 ewm-plugin-knowledge.workspace = true
 ewm-plugin-authoring.workspace = true
 ewm-plugin-tables.workspace = true
+ewm-plugin-todo.workspace = true
 ewm-plugin-organizer.workspace = true
 ewm-organizer.workspace = true
 ewm-adapter-excel.workspace = true

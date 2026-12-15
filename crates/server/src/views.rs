@@ -2,7 +2,7 @@
 
 use ewm_core::plugins::PluginState;
 use ewm_core_api::{
-    relative_time, unix_now, url_encode, Block, Card, CardContent, FieldKind, Form, Item, PageView, CORE_API_VERSION,
+    relative_time, unix_now, url_encode, Block, Card, CardContent, Checklist, FieldKind, Form, Item, PageView, CORE_API_VERSION,
 };
 use maud::{html, Markup, PreEscaped, DOCTYPE};
 
@@ -15,6 +15,7 @@ const ICON_DOC: &str = "M6 2h8l6 6v14H6zm7 1.5V9h5.5M9 13h8M9 17h8";
 const ICON_SERVER: &str = "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01";
 const ICON_CAL: &str = "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5";
 const ICON_ALERT: &str = "M12 3 2 20h20zM12 10v5M12 18h.01";
+const ICON_TODO: &str = "M4 4h16v16H4zM8 12l3 3 5-6";
 const ICON_FOLDER: &str = "M3 6h6l2 2h10v11H3zM3 10h18";
 const ICON_MORE: &str = "M4 6h16M4 12h16M4 18h16";
 const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
@@ -32,6 +33,7 @@ fn icon_for(path: &str) -> &'static str {
         "/p/t-schedule" => ICON_CAL,
         "/p/t-incident" => ICON_ALERT,
         "/p/org" => ICON_FOLDER,
+        "/p/todo" => ICON_TODO,
         _ => ICON_DOC,
     }
 }
@@ -148,6 +150,42 @@ fn timeline(list: &[Item]) -> Markup {
     }
 }
 
+/// 체크 목록: 한 줄 추가 칸 + 체크 버튼 (자바스크립트 없이도 동작하는 POST 양식)
+fn checklist(c: &Checklist) -> Markup {
+    html! {
+        div.checklist {
+            @if let Some(a) = &c.add {
+                form.quickadd method="post" action=(a.action) accept-charset="utf-8" {
+                    @for (k, v) in &a.hidden { input type="hidden" name=(k) value=(v); }
+                    input type="text" name="text" placeholder=(a.placeholder) required maxlength="300" autocomplete="off" aria-label=(a.placeholder);
+                    button.btn type="submit" { "추가" }
+                }
+            }
+            @if c.items.is_empty() {
+                p.muted { (c.empty) }
+            } @else {
+                ul.checks {
+                    @for it in &c.items {
+                        li.check.done[it.done].alert[it.alert] {
+                            form method="post" action=(it.action) {
+                                @for (k, v) in &it.hidden { input type="hidden" name=(k) value=(v); }
+                                button.tick type="submit" aria-pressed=(if it.done { "true" } else { "false" })
+                                    title=(if it.done { "완료 취소" } else { "완료" }) aria-label=(format!("{} {}", it.title, if it.done { "완료 취소" } else { "완료" })) {
+                                    @if it.done { "✓" }
+                                }
+                            }
+                            span.check-main {
+                                span.check-title { (it.title) }
+                                @if let Some(s) = &it.subtitle { span.check-sub { (s) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn item_inner(it: &Item) -> Markup {
     html! {
         span.item-main {
@@ -161,10 +199,10 @@ fn item_inner(it: &Item) -> Markup {
 fn card(c: &Card) -> Markup {
     let tone = c.tone.clone().unwrap_or_default();
     // 목록이 2개 이상이면 2칸, 나머지는 1칸. 칸 폭은 모두 같다.
-    let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2);
+    let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2) || matches!(&c.content, CardContent::Checklist(_));
     // 일정은 한 줄 전체 폭 (빈 일정 카드도 같은 자리를 지키도록 '다음 주'·'작업 일정' 카드 포함)
     let full = matches!(&c.content, CardContent::Timeline(_)) || c.href.as_deref() == Some("/p/t-schedule");
-    let collapsible = matches!(&c.content, CardContent::List(_) | CardContent::Timeline(_)) || full;
+    let collapsible = matches!(&c.content, CardContent::List(_) | CardContent::Timeline(_) | CardContent::Checklist(_)) || full;
     let inner = html! {
         div.card-head {
             h2.card-title { (c.title) }
@@ -177,6 +215,7 @@ fn card(c: &Card) -> Markup {
             CardContent::List(list) => (items(list)),
             CardContent::Text(t) => p.muted { (t) },
             CardContent::Timeline(list) => (timeline(list)),
+            CardContent::Checklist(cl) => (checklist(cl)),
         }
     };
     html! {
@@ -214,6 +253,7 @@ fn block(b: &Block) -> Markup {
         Block::Notice { tone, text } => html! { div.notice class=(format!("tone-{tone}")) { (text) } },
         Block::Form(f) => form(f),
         Block::Calendar(c) => calendar(c),
+        Block::Checklist(c) => checklist(c),
     }
 }
 
