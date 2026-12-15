@@ -373,6 +373,38 @@ pub fn parse_title(summary: &str) -> TitleParts {
     p
 }
 
+/// '담당자 / 고객사 / 내용' 처럼 셋 이상으로 나뉜 제목에서 확인된 고객사들
+pub fn known_customers<'a>(summaries: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for s in summaries {
+        let p = parse_title(s);
+        if let (Some(c), Some(_)) = (p.customer, p.task) {
+            set.insert(c);
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// '/' 가 하나뿐이라 "KCB 11월 정기점검" 전체가 고객사로 읽힌 경우,
+/// 알려진 고객사명(가장 긴 것)으로 시작하면 그 이름만 고객사로, 나머지는 작업으로 나눈다.
+pub fn split_known_customer(p: &mut TitleParts, known: &[String]) {
+    if p.task.is_some() {
+        return;
+    }
+    let Some(c) = p.customer.clone() else { return };
+    let best = known
+        .iter()
+        .filter(|k| c.len() > k.len() && c.starts_with(k.as_str()) && c[k.len()..].starts_with(char::is_whitespace))
+        .max_by_key(|k| k.len());
+    if let Some(k) = best {
+        let rest = c[k.len()..].trim().to_string();
+        p.customer = Some(k.clone());
+        if !rest.is_empty() {
+            p.task = Some(rest);
+        }
+    }
+}
+
 fn hhmm(secs: i64) -> String {
     format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
 }
@@ -384,6 +416,7 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
         .iter()
         .filter_map(|e| e.recurrence_id.map(|r| (e.uid.clone(), r.day)))
         .collect();
+    let known = known_customers(events.iter().map(|e| e.summary.as_str()));
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for e in events {
@@ -398,7 +431,8 @@ pub fn to_records(source_id: &str, path: &str, events: &[Event], today: i64) -> 
                 .collect(),
             _ => vec![start.day],
         };
-        let parts = parse_title(&e.summary);
+        let mut parts = parse_title(&e.summary);
+        split_known_customer(&mut parts, &known);
         let customer = parts.customer.clone();
         // 제목은 구글 캘린더에 보이는 그대로
         let title = if e.summary.trim().is_empty() { "(제목 없음)".to_string() } else { e.summary.trim().to_string() };
@@ -561,5 +595,30 @@ mod tests {
         assert_eq!(t("주간 장비 점검"), (None, None, None, None));
         assert_eq!(base_category("기술지원(원격)"), "기술지원");
         assert_eq!(base_category("연차_오후반차"), "연차");
+    }
+
+    #[test]
+    fn single_slash_known_customer() {
+        let titles = [
+            "[기술지원] 김광호 / KCB / 정기점검",
+            "[기술지원] 하성훈 / MG신용정보 / 패치",
+            "[기술지원] 하성훈 / MG신용정보 공인전자문서보관소 / 미팅",
+        ];
+        let known = known_customers(titles);
+        let split = |s: &str| {
+            let mut p = parse_title(s);
+            split_known_customer(&mut p, &known);
+            (p.customer, p.task)
+        };
+        let o = |s: &str| Some(s.to_string());
+        assert_eq!(split("[기술지원] 하성훈 / KCB 11월 정기점검 및 DMZ 커널 업데이트"), (o("KCB"), o("11월 정기점검 및 DMZ 커널 업데이트")));
+        // 가장 긴 이름
+        assert_eq!(split("[기술지원] 하성훈 / MG신용정보 공인전자문서보관소 서버 납품"), (o("MG신용정보 공인전자문서보관소"), o("서버 납품")));
+        // 알려진 이름으로 시작하지 않거나, 이름 뒤에 띄어쓰기가 없으면 그대로
+        assert_eq!(split("[기술지원] 하성훈 / 롯데카드 점검"), (o("롯데카드 점검"), None));
+        assert_eq!(split("[기술지원] 하성훈 / KCBX 점검"), (o("KCBX 점검"), None));
+        assert_eq!(split("[기술지원] 하성훈 / KCB"), (o("KCB"), None));
+        // 세 칸짜리는 손대지 않음
+        assert_eq!(split("[기술지원] 하성훈 / KCB / 점검"), (o("KCB"), o("점검")));
     }
 }
