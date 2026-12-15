@@ -15,6 +15,7 @@ const ICON_DOC: &str = "M6 2h8l6 6v14H6zm7 1.5V9h5.5M9 13h8M9 17h8";
 const ICON_SERVER: &str = "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01";
 const ICON_CAL: &str = "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5";
 const ICON_ALERT: &str = "M12 3 2 20h20zM12 10v5M12 18h.01";
+const ICON_FOLDER: &str = "M3 6h6l2 2h10v11H3zM3 10h18";
 const ICON_MORE: &str = "M4 6h16M4 12h16M4 18h16";
 const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
 
@@ -30,6 +31,7 @@ fn icon_for(path: &str) -> &'static str {
         "/p/t-device" => ICON_SERVER,
         "/p/t-schedule" => ICON_CAL,
         "/p/t-incident" => ICON_ALERT,
+        "/p/org" => ICON_FOLDER,
         _ => ICON_DOC,
     }
 }
@@ -259,6 +261,11 @@ fn form(f: &Form) -> Markup {
             @for fd in &f.fields {
                 @if fd.kind == FieldKind::Hidden {
                     input type="hidden" name=(fd.name) value=(fd.value);
+                } @else if fd.kind == FieldKind::Checkbox {
+                    label.field.check {
+                        input type="checkbox" name=(fd.name) value="1" checked[fd.value == "1"];
+                        span { (fd.label) @if let Some(h) = &fd.help { span.help { (h) } } }
+                    }
                 } @else {
                     label.field {
                         span.label { (fd.label) @if fd.required { em.req { " *" } } }
@@ -278,7 +285,7 @@ fn form(f: &Form) -> Markup {
                             FieldKind::Select(opts) => select name=(fd.name) required[fd.required] {
                                 @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
                             },
-                            FieldKind::Hidden => {},
+                            FieldKind::Hidden | FieldKind::Checkbox => {},
                         }
                         @if let Some(h) = &fd.help { span.help { (h) } }
                     }

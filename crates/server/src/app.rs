@@ -30,17 +30,29 @@ pub struct App {
     pub plugins: Vec<PluginStatus>,
     pub writer: FsWriter,
     pub calendars: Calendars,
+    /// OneDrive 자동 정리 (설정에 `[organizer]` 가 있을 때)
+    pub organizer: Option<Arc<ewm_organizer::Service>>,
 }
 
 pub type Shared = Arc<App>;
 
 /// 기본으로 들어 있는 플러그인 목록. 새 플러그인은 여기에 한 줄 추가한다.
-pub fn builtin_plugins() -> Vec<Box<dyn Plugin>> {
+pub fn builtin_plugins(organizer: Option<Arc<ewm_organizer::Service>>) -> Vec<Box<dyn Plugin>> {
     vec![
         Box::new(ewm_plugin_knowledge::KnowledgePlugin),
         Box::new(ewm_plugin_tables::TablesPlugin),
         Box::new(ewm_plugin_authoring::AuthoringPlugin),
+        Box::new(ewm_plugin_organizer::OrganizerPlugin::new(organizer)),
     ]
+}
+
+fn organizer_service(cfg: &Config) -> Option<Arc<ewm_organizer::Service>> {
+    let o = cfg.organizer.as_ref()?;
+    Some(Arc::new(ewm_organizer::Service::new(ewm_organizer::ServiceConfig {
+        root: o.root.clone(),
+        rules_path: o.rules_path(),
+        state_dir: o.state_dir.clone().unwrap_or_else(|| cfg.data_dir.join("organizer")),
+    })))
 }
 
 impl App {
@@ -53,12 +65,15 @@ impl App {
         let mut registry = Registry::default();
         // 기본 어댑터
         registry.add_adapter_factory(Box::new(ewm_adapter_obsidian::ObsidianFactory));
-        let plugins = load_plugins(&builtin_plugins(), &cfg.plugins.disabled, &mut registry);
+        let organizer = organizer_service(&cfg);
+        let plugins = load_plugins(&builtin_plugins(organizer.clone()), &cfg.plugins.disabled, &mut registry);
         let bus = EventBus::default();
         let indexer = Indexer::new(&cfg.sources, &registry.adapter_factories, store.clone(), bus);
         let writer = FsWriter::new(&cfg.sources, &cfg.data_dir);
         let calendars = Calendars::new(&cfg);
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars })
+        // 끈 플러그인이면 주기 실행도 하지 않는다.
+        let organizer = organizer.filter(|_| !cfg.plugins.disabled.iter().any(|d| d == ewm_plugin_organizer::ID));
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, organizer })
     }
 
     pub fn query(&self) -> &dyn Query {

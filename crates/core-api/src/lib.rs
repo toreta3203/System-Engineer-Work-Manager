@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 /// 현재 코어 API 버전 (major, minor).
 /// - 1.1: 원본 쓰기(`SourceWriter`), 입력 화면(`ActionProvider`, `Block::Form`, `Block::Notice`) 추가
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 1 };
+/// - 1.2: 입력 칸 `FieldKind::Checkbox` 추가
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 2 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -286,6 +287,8 @@ pub enum FieldKind {
     Suggest(Vec<String>),
     Select(Vec<(String, String)>),
     Hidden,
+    /// 체크 상자 (1.2). 켜져 있으면 `value` 가 "1", 보낼 때도 켜져 있으면 "1" 이 간다.
+    Checkbox,
 }
 
 impl FormField {

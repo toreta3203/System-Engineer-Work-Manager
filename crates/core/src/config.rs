@@ -16,6 +16,29 @@ pub struct Config {
     pub sources: Vec<SourceConfig>,
     #[serde(default)]
     pub plugins: PluginsConfig,
+    /// OneDrive 자동 정리 (없으면 메뉴에 설정 안내만 나온다)
+    #[serde(default)]
+    pub organizer: Option<OrganizerConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OrganizerConfig {
+    /// 회사 OneDrive 계정 폴더. 예: ~/Library/CloudStorage/OneDrive-회사
+    pub root: PathBuf,
+    /// 규칙 파일. 없으면 `root/Powershell/OneDrive_Organizer_Rules.json`
+    #[serde(default)]
+    pub rules: Option<PathBuf>,
+    /// 상태 폴더 (복구 기록, 미리보기, 이력). 없으면 `data_dir/organizer`. OneDrive 밖이어야 한다.
+    #[serde(default)]
+    pub state_dir: Option<PathBuf>,
+}
+
+impl OrganizerConfig {
+    pub fn rules_path(&self) -> PathBuf {
+        self.rules
+            .clone()
+            .unwrap_or_else(|| self.root.join("Powershell").join("OneDrive_Organizer_Rules.json"))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +108,14 @@ impl Config {
         cfg.data_dir = expand(&cfg.data_dir, base);
         for s in &mut cfg.sources {
             s.path = expand(&s.path, base);
+        }
+        if let Some(o) = &mut cfg.organizer {
+            o.root = expand(&o.root, base);
+            o.rules = o.rules.as_ref().map(|p| expand(p, base));
+            o.state_dir = Some(match &o.state_dir {
+                Some(p) => expand(p, base),
+                None => cfg.data_dir.join("organizer"),
+            });
         }
         Ok(cfg)
     }

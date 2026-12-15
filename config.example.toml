@@ -48,5 +48,11 @@ path = "samples/calendar"
 # options = { refresh_minutes = "10" }
 
 [plugins]
-# 끌 플러그인 ID 목록. 예: disabled = ["authoring"]  (knowledge, tables, authoring)
+# 끌 플러그인 ID 목록. 예: disabled = ["authoring"]  (knowledge, tables, authoring, organizer)
 disabled = []
+
+# OneDrive 자동 정리 (메뉴 "OneDrive 정리"). 승인 방식·주기는 화면의 설정에서 고릅니다 (처음에는 수동 승인).
+# [organizer]
+# root = "~/Library/CloudStorage/OneDrive-회사이름"
+# rules = "~/Library/CloudStorage/OneDrive-회사이름/Powershell/OneDrive_Organizer_Rules.json"   # 기본값
+# state_dir = "data/organizer"   # 복구 기록·미리보기·이력. OneDrive 밖이어야 합니다 (기본값)

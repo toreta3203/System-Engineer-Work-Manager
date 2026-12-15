@@ -129,6 +129,24 @@ fn serve(app: app::App) -> anyhow::Result<()> {
             }
         });
 
+        // OneDrive 정리: 1분마다 주기가 되었는지 확인 (승인 방식은 정리 화면의 설정)
+        if let Some(org) = app.organizer.clone() {
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tick.tick().await;
+                    let o = org.clone();
+                    match tokio::task::spawn_blocking(move || o.tick(ewm_organizer::service::unix_now())).await {
+                        Ok(Some(run)) if !run.ok() => tracing::error!("OneDrive 정리 실패: {:?}", run.error),
+                        Ok(Some(run)) => tracing::info!("OneDrive 정리: 이동 {}건", run.report.moved.len()),
+                        Err(e) => tracing::error!("OneDrive 정리 작업 중단: {e}"),
+                        _ => {}
+                    }
+                }
+            });
+        }
+
         let bg = app.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);

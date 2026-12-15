@@ -6,7 +6,7 @@
 #   1) 릴리스 빌드 (cargo build --release)
 #   2) ~/ewm/bin/ewm 에 설치, ~/ewm/config.toml 이 없으면 예시로 만들기
 #   3) launchd(LaunchAgent)에 등록해 로그인하면 자동 실행, 죽으면 다시 실행
-# 원본(Obsidian, Excel) 파일은 읽기만 합니다.
+# 원본(Obsidian, Excel) 파일은 읽기만 합니다. OneDrive 정리는 화면에서 승인한 항목(또는 직접 고른 자동 승인)만 옮깁니다.
 set -euo pipefail
 
 LABEL="local.ewm.server"

@@ -148,6 +148,9 @@ ul.warnings { font-size: 13px; color: var(--warn); padding-left: 18px; }
 .field .help { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; }
 .field input, .field textarea, .field select { width: 100%; font: inherit; font-size: 16px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); }
 .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field.check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+.field.check input { width: auto; margin-top: 4px; flex: none; }
+.field.check .help { margin-top: 1px; }
 .field textarea.code { font-family: var(--mono); font-size: 14px; line-height: 1.5; tab-size: 4; }
 .form-actions { margin: 6px 0 0; }
 button.btn.secondary, a.btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
