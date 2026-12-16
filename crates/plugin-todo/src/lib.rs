@@ -198,6 +198,17 @@ pub fn append_task(content: &str, line: &str) -> String {
 
 /// `line_no` 줄(내용 해시 `key`)의 완료 상태를 뒤집는다. 줄이 밀렸으면 같은 내용의 줄을 찾는다.
 pub fn toggle_task(content: &str, line_no: usize, key: &str, today: &str) -> Result<String, String> {
+    toggle_task_detail(content, line_no, key, today).map(|t| t.content)
+}
+
+/// 체크 결과: 바뀐 파일 내용과 그 줄의 바뀌기 전·후
+pub struct Toggled {
+    pub content: String,
+    pub before: Task,
+    pub after: Task,
+}
+
+pub fn toggle_task_detail(content: &str, line_no: usize, key: &str, today: &str) -> Result<Toggled, String> {
     let mut lines: Vec<String> = content.split_inclusive('\n').map(String::from).collect();
     let matches = |l: &str| line_key(l) == key && checkbox(l).is_some();
     let idx = if lines.get(line_no).is_some_and(|l| matches(l)) {
@@ -243,8 +254,119 @@ pub fn toggle_task(content: &str, line_no: usize, key: &str, today: &str) -> Res
     } else {
         format!("{indent}{bullet}[x]{} ✅ {today}", rest.trim_end())
     };
+    let before = parse_task(idx, body).ok_or("할 일 줄이 아니에요")?;
+    let after = parse_task(idx, &new).ok_or("할 일 줄이 아니에요")?;
     lines[idx] = format!("{new}{nl}");
-    Ok(lines.concat())
+    Ok(Toggled { content: lines.concat(), before, after })
+}
+
+// ---------------------------------------------------------------------------
+// 완료 기록: 체크한 날짜의 문서 `할일 완료/YYYY-MM-DD.md` 에 한 줄씩
+// ---------------------------------------------------------------------------
+
+pub const LOG_DIR: &str = "할일 완료";
+
+pub fn log_path(date: &str) -> String {
+    format!("{LOG_DIR}/{date}.md")
+}
+
+/// 완료 기록 한 줄의 앞부분 (완료 시각 제외). 같은 할 일인지 이것으로 본다.
+pub fn log_base(t: &Task) -> String {
+    let mut s = format!("- [x] {}", t.text);
+    if let Some(d) = &t.due {
+        s.push_str(&format!(" 📅 {d}"));
+    }
+    for tag in &t.tags {
+        s.push_str(&format!(" #{tag}"));
+    }
+    s
+}
+
+fn log_has(content: &str, base: &str) -> bool {
+    content.lines().map(str::trim).any(|l| l == base || l.starts_with(&format!("{base} (완료")))
+}
+
+/// 그날 문서에 한 줄 덧붙이기. 문서가 없으면(빈 내용) 머리를 만들고, 이미 있으면 None.
+pub fn log_add(content: &str, date: &str, base: &str, hhmm: &str) -> Option<String> {
+    if log_has(content, base) {
+        return None;
+    }
+    let mut s = if content.trim().is_empty() {
+        format!("---\ndate: {date}\ntags: [할일완료]\n---\n\n# {date} 완료한 일\n\n")
+    } else {
+        content.to_string()
+    };
+    if !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s.push_str(&format!("{base} (완료 {hhmm})\n"));
+    Some(s)
+}
+
+/// 그날 문서에서 그 할 일 줄 지우기 (문서는 남김). 없으면 None.
+pub fn log_remove(content: &str, base: &str) -> Option<String> {
+    if !log_has(content, base) {
+        return None;
+    }
+    let out: String = content
+        .split_inclusive('\n')
+        .filter(|l| {
+            let t = l.trim();
+            !(t == base || t.starts_with(&format!("{base} (완료")))
+        })
+        .collect();
+    Some(out)
+}
+
+/// 지금 시각 HH:MM (한국 시간)
+pub fn now_hhmm() -> String {
+    let m = (unix_now() + 9 * 3600).rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// 완료 기록 문서를 읽고 고쳐 쓴다. 그사이 바뀌었으면 한 번 다시 시도.
+fn edit_log(w: &dyn SourceWriter, sid: &str, date: &str, f: &dyn Fn(&str) -> Option<String>) -> Result<bool, String> {
+    let path = log_path(date);
+    for _ in 0..2 {
+        let (content, version) = load(w, sid, &path)?;
+        let Some(new) = f(&content) else { return Ok(false) };
+        match w.write(sid, &path, new.as_bytes(), version.as_ref()) {
+            Ok(_) => return Ok(true),
+            Err(WriteError::Conflict(_)) | Err(WriteError::AlreadyExists(_)) => continue,
+            Err(e) => return Err(write_err(e)),
+        }
+    }
+    Err("완료 기록 문서가 계속 바뀌어서 쓰지 못했어요.".into())
+}
+
+/// Obsidian에서 직접 체크한 할 일도 완료 기록에 남긴다 (색인 주기마다 부름).
+/// 오늘·어제 완료한 것 중 `seen`(이미 기록했거나 확인한 것)에 없는 것만 덧붙인다.
+/// 돌려주는 값: 새로 덧붙인 줄 수
+pub fn sync_done_log(w: &dyn SourceWriter, seen: &mut std::collections::BTreeSet<String>, today: i64) -> Result<usize, String> {
+    let Some(sid) = todo_source(w) else { return Ok(0) };
+    let (content, _) = load(w, &sid, FILE)?;
+    let days = [ymd_of(today), ymd_of(today - 1)];
+    let mut added = 0;
+    for t in parse_file(&content) {
+        let Some(date) = t.done_on.clone().filter(|d| t.done && days.contains(d)) else { continue };
+        let base = log_base(&t);
+        let key = format!("{date}|{base}");
+        if seen.contains(&key) {
+            continue;
+        }
+        if edit_log(w, &sid, &date, &|c| log_add(c, &date, &base, &now_hhmm()))? {
+            added += 1;
+        }
+        seen.insert(key);
+    }
+    // 이틀 지난 기록은 잊는다
+    seen.retain(|k| days.iter().any(|d| k.starts_with(&format!("{d}|"))));
+    Ok(added)
+}
+
+fn ymd_of(days: i64) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 // ---------------------------------------------------------------------------
@@ -683,13 +805,26 @@ impl ActionProvider for TodoToggle {
             Ok((_, None)) => return fail("할일.md 파일이 없어요.".into()),
             Err(e) => return fail(e),
         };
-        let new = match toggle_task(&content, line, &key, &today()) {
+        let today = today();
+        let t = match toggle_task_detail(&content, line, &key, &today) {
             Ok(n) => n,
             Err(e) => return fail(e),
         };
-        match ctx.writer.write(&sid, &path, new.as_bytes(), Some(&version)) {
+        if let Err(e) = ctx.writer.write(&sid, &path, t.content.as_bytes(), Some(&version)) {
+            return fail(write_err(e));
+        }
+        // 완료 기록: 체크하면 오늘 문서에 덧붙이고, 완료 취소면 그 완료 날짜 문서에서 지운다.
+        let r = if t.after.done {
+            let base = log_base(&t.after);
+            edit_log(ctx.writer, &sid, &today, &|c| log_add(c, &today, &base, &now_hhmm()))
+        } else {
+            let base = log_base(&Task { done: true, ..t.before.clone() });
+            let date = t.before.done_on.clone().unwrap_or(today.clone());
+            edit_log(ctx.writer, &sid, &date, &|c| log_remove(c, &base))
+        };
+        match r {
             Ok(_) => Ok(ActionResult::Saved { redirect: back }),
-            Err(e) => fail(write_err(e)),
+            Err(e) => fail(format!("할 일은 저장했지만 완료 기록 문서를 쓰지 못했어요: {e}")),
         }
     }
 }
@@ -746,6 +881,32 @@ mod tests {
         // CRLF 유지
         let crlf = "- [ ] a\r\n- [ ] b\r\n";
         assert_eq!(toggle_task(crlf, 0, &line_key("- [ ] a"), "2026-12-15").unwrap(), "- [x] a ✅ 2026-12-15\r\n- [ ] b\r\n");
+    }
+
+    #[test]
+    fn done_log_doc() {
+        let t = parse_task(0, "- [x] 패치 📅 2026-12-20 #KCB ✅ 2026-12-16").unwrap();
+        let base = log_base(&t);
+        assert_eq!(base, "- [x] 패치 📅 2026-12-20 #KCB");
+        let doc = log_add("", "2026-12-16", &base, "10:05").unwrap();
+        assert_eq!(doc, "---\ndate: 2026-12-16\ntags: [할일완료]\n---\n\n# 2026-12-16 완료한 일\n\n- [x] 패치 📅 2026-12-20 #KCB (완료 10:05)\n");
+        // 같은 할 일은 두 번 넣지 않고, 다른 할 일은 덧붙인다
+        assert!(log_add(&doc, "2026-12-16", &base, "11:00").is_none());
+        let doc2 = log_add(&doc, "2026-12-16", "- [x] 견적", "11:00").unwrap();
+        assert!(doc2.ends_with("(완료 10:05)\n- [x] 견적 (완료 11:00)\n"));
+        // 완료 취소: 그 줄만 지우고 문서는 남김
+        let back = log_remove(&doc2, &base).unwrap();
+        assert!(back.contains("# 2026-12-16 완료한 일") && !back.contains("패치") && back.contains("견적"));
+        assert!(log_remove(&back, &base).is_none());
+        assert_eq!(log_path("2026-12-16"), "할일 완료/2026-12-16.md");
+    }
+
+    #[test]
+    fn toggle_detail_reports_before_after() {
+        let c = "- [ ] a #K\n";
+        let t = toggle_task_detail(c, 0, &line_key("- [ ] a #K"), "2026-12-16").unwrap();
+        assert!(!t.before.done && t.after.done && t.after.done_on.as_deref() == Some("2026-12-16"));
+        assert_eq!(log_base(&t.after), "- [x] a #K");
     }
 
     #[test]

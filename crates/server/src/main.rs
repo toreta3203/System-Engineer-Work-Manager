@@ -169,7 +169,12 @@ fn serve(app: app::App) -> anyhow::Result<()> {
             loop {
                 tick.tick().await;
                 let a = bg.clone();
-                let r = tokio::task::spawn_blocking(move || a.indexer.run()).await;
+                let r = tokio::task::spawn_blocking(move || {
+                    let r = a.indexer.run();
+                    app::sync_todo_log(&a);
+                    r
+                })
+                .await;
                 match r {
                     Ok(Err(e)) => tracing::error!("색인 실패: {e:#}"),
                     Err(e) => tracing::error!("색인 작업 중단: {e}"),

@@ -363,6 +363,34 @@ async fn slack_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): 
     Redirect::to(&format!("/settings?slack={}#slack", ewm_core_api::url_encode(&msg))).into_response()
 }
 
+/// Obsidian에서 직접 체크한 할 일을 완료 기록 문서(`할일 완료/날짜.md`)에 남긴다.
+/// 이미 기록·확인한 것은 `data_dir/todo-done-seen.txt` 에 남겨 같은 줄을 다시 넣지 않는다.
+pub fn sync_todo_log(app: &App) {
+    let path = app.cfg.data_dir.join("todo-done-seen.txt");
+    let mut seen: std::collections::BTreeSet<String> =
+        std::fs::read_to_string(&path).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(String::from).collect();
+    let before = seen.clone();
+    let today = (ewm_core_api::unix_now() + 9 * 3600).div_euclid(86_400);
+    match ewm_plugin_todo::sync_done_log(&app.writer, &mut seen, today) {
+        Ok(added) => {
+            if added > 0 {
+                tracing::info!("완료 기록: Obsidian에서 체크한 할 일 {added}개를 남김");
+                if let Err(e) = app.indexer.run() {
+                    tracing::error!("색인 실패: {e:#}");
+                }
+            }
+        }
+        Err(e) => tracing::warn!("완료 기록 확인 실패: {e}"),
+    }
+    if seen != before {
+        let body: String = seen.iter().map(|k| format!("{k}\n")).collect();
+        let tmp = path.with_extension("txt.tmp");
+        if std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+            tracing::warn!("완료 기록 상태 저장 실패");
+        }
+    }
+}
+
 /// 검색 (명령줄 도구와 화면이 같이 쓴다).
 pub fn search(app: &App, q: &str, kind: Option<&str>, limit: usize) -> Result<Vec<ewm_core_api::SearchHit>, String> {
     app.query()
@@ -679,6 +707,10 @@ mod tests {
         assert_eq!(loc, "/p/todo");
         let c = std::fs::read_to_string(&file).unwrap();
         assert!(c.contains("- [x] 보고서 보내기 ✅ "), "{c}");
+        // 완료한 날짜 문서에 기록
+        let log = dir.path().join(format!("todo/할일 완료/{}.md", ewm_plugin_todo::today()));
+        let l = std::fs::read_to_string(&log).unwrap();
+        assert!(l.contains("tags: [할일완료]") && l.contains("- [x] 보고서 보내기 (완료 "), "{l}");
         let (_, b) = get(&app, "/p/todo?show=done").await;
         assert!(b.contains("보고서 보내기") && !b.contains("패치 계획 공유") && b.contains("완료 1"));
         let rec = app.query().get("todo:할일.md:5").unwrap().unwrap();
@@ -686,6 +718,25 @@ mod tests {
         let done_key = rec.fields["_key"].clone();
         post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &done_key)], None).await;
         assert!(std::fs::read_to_string(&file).unwrap().contains("- [ ] 보고서 보내기\n"));
+        // 완료 취소하면 기록 줄만 지우고 문서는 남김, 할 일로 겹쳐 잡히지 않음
+        let l = std::fs::read_to_string(&log).unwrap();
+        assert!(l.contains("완료한 일") && !l.contains("보고서 보내기"), "{l}");
+        app.indexer.run().unwrap();
+        assert_eq!(app.query().count(Some("todo")).unwrap(), 2);
+
+        // Obsidian에서 직접 체크한 경우: 색인 주기에 기록, 두 번 넣지 않음
+        let c = std::fs::read_to_string(&file).unwrap();
+        let today = ewm_plugin_todo::today();
+        std::fs::write(&file, c.replace("- [ ] 패치 계획 공유 📅 2020-01-02 #가나다_전자", &format!("- [x] 패치 계획 공유 📅 2020-01-02 #가나다_전자 ✅ {today}"))).unwrap();
+        sync_todo_log(&app);
+        sync_todo_log(&app);
+        let l = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(l.matches("- [x] 패치 계획 공유 📅 2020-01-02 #가나다_전자 (완료 ").count(), 1, "{l}");
+        // 기록 문서에서 줄을 지워도 다시 넣지 않음
+        std::fs::write(&log, "# 비움\n").unwrap();
+        sync_todo_log(&app);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "# 비움\n");
+        std::fs::write(&file, c).unwrap();
 
         // 오래된 키로는 바꾸지 않는다
         let (s, _, b) = post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &done_key)], None).await;
