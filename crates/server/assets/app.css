@@ -615,7 +615,7 @@ html.aux-off .aux { display: none; }
   .work, .workbody { display: block; }
   .tabbar { position: sticky; top: 0; z-index: 5; height: auto; padding: calc(6px + env(safe-area-inset-top)) 8px 6px; }
   .wtab { height: 30px; }
-  .shell.ide main { overflow: visible; padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .shell.ide main { overflow: visible; padding: calc(16px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom)); }
   [data-layout="ide"] .pagetitle { font-size: var(--fs-28); font-weight: 600; letter-spacing: -.02em; }
   [data-layout="ide"] .item, [data-layout="ide"] .check, [data-layout="ide"] .sitem { min-height: 44px; }
   [data-layout="ide"] .searchbar input, [data-layout="ide"] .field input, [data-layout="ide"] .field select, [data-layout="ide"] .inline-add input, [data-layout="ide"] .quickadd input { height: 44px; font-size: 16px; }

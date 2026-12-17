@@ -652,7 +652,7 @@ mod tests {
             let (s, b) = get(&app, uri).await;
             assert_eq!(s, StatusCode::OK, "{uri}");
             assert!(b.contains(r#"data-layout="ide""#) && b.contains("data-cmdk") && b.contains("statusbar"), "{uri}");
-            assert!(b.contains("tabbar") && b.contains("aux") && b.contains("nav class=\"tabs\""), "{uri}");
+            assert!(!b.contains("tabbar") && !b.contains("aux-toc") && b.contains("nav class=\"tabs\""), "위 탭·오른쪽 패널은 없음 {uri}");
             assert!(b.contains("기술 문서") && b.contains("class=\"badge\"") && b.contains("레코드 "), "{uri}");
         }
         let (s, font) = router(app.clone()).oneshot(Request::get("/static/fonts/pretendard.woff2").body(Body::empty()).unwrap()).await.map(|r| (r.status(), r.headers().get("content-type").cloned())).unwrap();

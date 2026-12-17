@@ -17,9 +17,7 @@ const ICON_CAL: &str = "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7
 const ICON_ALERT: &str = "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01";
 const ICON_TODO: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12.2l2.4 2.4 4.6-5.1";
 const ICON_FOLDER: &str = "M4 20h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z";
-const ICON_PANEL: &str = "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16";
 const ICON_MORE: &str = "M4 7h16M4 12h16M4 17h16";
-const ICON_PLUS: &str = "M12 5v14M5 12h14";
 const ICON_GEAR: &str = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
 
 fn icon(d: &str) -> Markup {
@@ -120,25 +118,10 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                         }
                     }
                     div.work {
-                        div.tabbar data-current=(current) data-title=(title) {
-                            div.tabs-open {
-                                a.wtab.on href=(current) { span.dot {} span.tt { (title) } }
-                            }
-                            a.wtab-add href="/a/doc-new" title="새 기술 문서" aria-label="새 기술 문서" { (icon(ICON_PLUS)) }
-                            button.aux-toggle type="button" title="보조 패널" aria-label="보조 패널 열기·닫기" { (icon(ICON_PANEL)) }
-                        }
                         div.workbody {
                             main {
                                 h1.pagetitle { (title) }
                                 (body)
-                            }
-                            aside.aux aria-label="보조 패널" {
-                                div.aux-head { "이 화면" }
-                                nav.aux-toc {}
-                                div.aux-head { "바로 가기" }
-                                a.aux-link href="/a/doc-new" { "새 기술 문서" }
-                                a.aux-link href="/p/todo" { "할 일" }
-                                a.aux-link href="/search" { "통합 검색" }
                             }
                         }
                         (status_bar(app, th.name))
