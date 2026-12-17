@@ -708,7 +708,7 @@ mod tests {
         let c = std::fs::read_to_string(&file).unwrap();
         assert!(c.contains("- [x] 보고서 보내기 ✅ "), "{c}");
         // 완료한 날짜 문서에 기록
-        let log = dir.path().join(format!("todo/할일 완료/{}.md", ewm_plugin_todo::today()));
+        let log = dir.path().join(format!("todo/완료 기록/{}.md", ewm_plugin_todo::today()));
         let l = std::fs::read_to_string(&log).unwrap();
         assert!(l.contains("tags: [할일완료]") && l.contains("- [x] 보고서 보내기 (완료 "), "{l}");
         let (_, b) = get(&app, "/p/todo?show=done").await;
@@ -749,28 +749,56 @@ mod tests {
         assert!(dir.path().join("data/backups/todo").exists());
     }
 
-    /// vault 루트를 할 일 원본으로 쓸 때: 할일.md 는 할 일로만 잡히고 기술 문서로는 겹치지 않는다.
+    /// vault 안 '할 일' 폴더를 할 일 원본으로 쓸 때: 할일.md·완료 기록은 기술 문서로 잡히지 않고
+    /// 완료 기록은 할 일 메뉴의 '완료 기록'과 검색의 '완료 기록' 탭에 나온다.
     #[tokio::test]
-    async fn todo_in_vault_not_duplicated_as_doc() {
+    async fn todo_folder_not_in_docs() {
         let dir = tempfile::tempdir().unwrap();
         let samples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples"));
         copy_dir(&samples.join("vault"), &dir.path().join("vault"));
-        std::fs::write(dir.path().join("vault/할일.md"), "# 할 일\n- [ ] 겹침확인 할일 #KCB\n").unwrap();
+        let docs_before = {
+            let cfg_path = dir.path().join("c0.toml");
+            std::fs::write(&cfg_path, "data_dir = \"d0\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\n").unwrap();
+            let app = App::with_store(Config::load(&cfg_path).unwrap(), cfg_path, Arc::new(Store::open_in_memory().unwrap())).unwrap();
+            app.indexer.run().unwrap();
+            app.query().count(Some("doc")).unwrap()
+        };
+        std::fs::create_dir_all(dir.path().join("vault/할 일/완료 기록")).unwrap();
+        std::fs::write(dir.path().join("vault/할 일/할일.md"), "# 할 일\n- [ ] 겹침확인 할일 #KCB\n").unwrap();
+        std::fs::write(
+            dir.path().join("vault/할 일/완료 기록/2026-12-16.md"),
+            "---\ndate: 2026-12-16\ntags: [할일완료]\n---\n\n# 2026-12-16 완료한 일\n\n- [x] 겹침확인 끝낸일 📅 2026-12-20 #KCB (완료 10:05)\n",
+        )
+        .unwrap();
         let cfg_path = dir.path().join("config.toml");
         std::fs::write(
             &cfg_path,
-            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\", skip = \"할일.md\" }\n[[sources]]\nid = \"todo\"\nadapter = \"todo\"\npath = \"vault\"\n",
+            "data_dir = \"data\"\n[[sources]]\nid = \"vault\"\nadapter = \"obsidian\"\npath = \"vault\"\noptions = { vault_name = \"Eng\", skip = \"할 일/\" }\n[[sources]]\nid = \"todo\"\nadapter = \"todo\"\npath = \"vault/할 일\"\n",
         )
         .unwrap();
         let cfg = Config::load(&cfg_path).unwrap();
         let app = Arc::new(App::with_store(cfg, cfg_path, Arc::new(Store::open_in_memory().unwrap())).unwrap());
         app.indexer.run().unwrap();
-        let hits = search(&app, "겹침확인", None, 10).unwrap();
-        assert_eq!(hits.len(), 1, "{:?}", hits.iter().map(|h| &h.record.kind).collect::<Vec<_>>());
-        assert_eq!(hits[0].record.kind, "todo");
-        // 다른 문서의 체크 상자는 할 일로 잡지 않는다
-        assert!(app.query().count(Some("todo")).unwrap() == 1);
-        assert!(app.query().count(Some("doc")).unwrap() > 0);
+        assert_eq!(app.query().count(Some("doc")).unwrap(), docs_before, "할 일 폴더는 기술 문서에 없음");
+        assert!(search(&app, "겹침확인", Some("doc"), 10).unwrap().is_empty());
+        assert_eq!(app.query().count(Some("todo")).unwrap(), 1);
+        assert_eq!(app.query().count(Some("todo-log")).unwrap(), 1);
+        let hits = search(&app, "끝낸일", None, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].record.kind, "todo-log");
+        // 할 일 메뉴 안 '완료 기록': 날짜 목록 → 그날 완료한 일
+        let (_, b) = get(&app, "/p/todo-log").await;
+        assert!(b.contains("2026-12-16 (수)") && b.contains("완료 1개"), "{b}");
+        let (_, b) = get(&app, &format!("/p/todo-log?uid={}", ewm_core_api::url_encode("todo-log:완료 기록/2026-12-16.md"))).await;
+        assert!(b.contains("겹침확인 끝낸일") && b.contains("완료 10:05") && b.contains("KCB"), "{b}");
+        assert!(b.contains("class=\"navlink on\" href=\"/p/todo\""), "할 일 메뉴가 켜짐");
+        let (_, b) = get(&app, "/p/todo").await;
+        assert!(b.contains("href=\"/p/todo-log\""));
+        // 체크하면 새 경로의 완료 기록에 남는다
+        let rec = app.query().get("todo:할일.md:2").unwrap().unwrap();
+        post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "1"), ("key", &rec.fields["_key"])], None).await;
+        let log = dir.path().join(format!("vault/할 일/완료 기록/{}.md", ewm_plugin_todo::today()));
+        assert!(std::fs::read_to_string(log).unwrap().contains("- [x] 겹침확인 할일 #KCB (완료 "));
     }
 
     #[tokio::test]

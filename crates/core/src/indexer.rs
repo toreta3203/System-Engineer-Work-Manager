@@ -153,7 +153,7 @@ impl Indexer {
             }
         };
 
-        // 원본 옵션 `skip = "할일.md, 폴더/파일.md"`: 이 원본에서는 읽지 않을 파일 (다른 원본이 읽는 파일)
+        // 원본 옵션 `skip = "할일.md, 할 일/"`: 이 원본에서는 읽지 않을 파일·폴더(/로 끝남) (다른 원본이 읽는 것)
         let skip: Vec<String> = src
             .ctx
             .options
@@ -179,7 +179,8 @@ impl Indexer {
                 continue;
             }
             let rel_str = rel_string(rel);
-            if skip.contains(&rel_str) {
+            // "할 일/" 처럼 / 로 끝나면 그 폴더 전체
+            if skip.iter().any(|x| *x == rel_str || (x.ends_with('/') && rel_str.starts_with(x.as_str()))) {
                 continue;
             }
             st.files += 1;

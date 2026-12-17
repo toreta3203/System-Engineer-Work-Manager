@@ -509,6 +509,7 @@ pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<P
         .unwrap_or_else(|| match (page, row_kind) {
             // 표의 행은 그 표 메뉴에, 문서·명령어 상세는 기술 문서 메뉴에 속한다.
             ("row", Some(k)) => format!("/p/t-{k}"),
+            ("todo-log", _) => "/p/todo".into(),
             _ => "/p/docs".into(),
         });
     match view {

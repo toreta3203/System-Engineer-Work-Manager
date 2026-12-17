@@ -43,7 +43,14 @@ impl Plugin for TodoPlugin {
             detail_href: "/p/todo?show=all&uid={uid}".into(),
             search_tab: true,
         });
+        reg.add_kind(KindInfo {
+            kind: LOG_KIND.into(),
+            label: "완료 기록".into(),
+            detail_href: "/p/todo-log?uid={uid}".into(),
+            search_tab: true,
+        });
         reg.add_page("todo", Box::new(TodoPage));
+        reg.add_page("todo-log", Box::new(LogPage));
         reg.add_action("todo-add", Box::new(TodoAdd));
         reg.add_action("todo-toggle", Box::new(TodoToggle));
         reg.add_dashboard_card(15, Box::new(TodoCard));
@@ -264,7 +271,9 @@ pub fn toggle_task_detail(content: &str, line_no: usize, key: &str, today: &str)
 // 완료 기록: 체크한 날짜의 문서 `할일 완료/YYYY-MM-DD.md` 에 한 줄씩
 // ---------------------------------------------------------------------------
 
-pub const LOG_DIR: &str = "할일 완료";
+/// 완료 기록 폴더 (할 일 원본 폴더 안)
+pub const LOG_DIR: &str = "완료 기록";
+pub const LOG_KIND: &str = "todo-log";
 
 pub fn log_path(date: &str) -> String {
     format!("{LOG_DIR}/{date}.md")
@@ -316,6 +325,148 @@ pub fn log_remove(content: &str, base: &str) -> Option<String> {
         })
         .collect();
     Some(out)
+}
+
+/// `완료 기록/2026-12-16.md` → "2026-12-16"
+fn log_date_of(rel_path: &Path) -> Option<String> {
+    let mut c = rel_path.components();
+    let dir = c.next()?.as_os_str().to_str()?;
+    let file = c.next()?.as_os_str().to_str()?;
+    if c.next().is_some() || dir != LOG_DIR {
+        return None;
+    }
+    let date = file.strip_suffix(".md")?;
+    is_date(date).then(|| date.to_string())
+}
+
+/// 완료 기록 한 줄: (할 일, 완료 시각)
+pub fn parse_log_line(line: &str) -> Option<(Task, Option<String>)> {
+    let l = line.trim();
+    let (head, time) = match l.rsplit_once(" (완료 ") {
+        Some((h, t)) if t.ends_with(')') => (h, Some(t.trim_end_matches(')').to_string())),
+        _ => (l, None),
+    };
+    let t = parse_task(0, head)?;
+    t.done.then_some((t, time))
+}
+
+fn read_log(ctx: &SourceContext, rel_path: &Path, date: &str) -> Result<Vec<Record>, AdapterError> {
+    let full = ctx.root.join(rel_path);
+    let content = std::fs::read_to_string(&full)?;
+    let mtime = std::fs::metadata(&full)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let items: Vec<(Task, Option<String>)> = content.lines().filter_map(parse_log_line).collect();
+    let path = format!("{LOG_DIR}/{date}.md");
+    let mut tags: Vec<String> = vec!["할일완료".into()];
+    for (t, _) in &items {
+        for tag in &t.tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+    }
+    let mut f = BTreeMap::new();
+    f.insert("날짜".to_string(), date.to_string());
+    f.insert("_date".to_string(), date.to_string());
+    f.insert("개수".to_string(), items.len().to_string());
+    // 화면에서 그날 완료한 일을 다시 보이기 위한 원래 줄들
+    let lines: Vec<&str> = content.lines().filter(|l| parse_log_line(l).is_some()).map(str::trim).collect();
+    f.insert("_lines".to_string(), lines.join("\u{1f}"));
+    let body = items.iter().map(|(t, _)| format!("{} {}", t.text, t.tags.join(" "))).collect::<Vec<_>>().join("\n");
+    Ok(vec![Record {
+        uid: format!("todo-log:{path}"),
+        kind: LOG_KIND.into(),
+        title: format!("{date} 완료한 일"),
+        body,
+        tags,
+        fields: f,
+        links: Vec::new(),
+        source: SourceRef { source_id: ctx.source_id.clone(), path, location: None },
+        updated_at: mtime,
+    }])
+}
+
+/// 완료 기록 보기: 날짜별 목록, `uid` 가 있으면 그날 완료한 일
+struct LogPage;
+
+impl PageProvider for LogPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let tabs = |on_log: bool| {
+            Block::Chips(vec![
+                ("할 일".into(), "/p/todo".into(), !on_log),
+                ("완료 기록".into(), "/p/todo-log".into(), on_log),
+            ])
+        };
+        if let Some(uid) = params.get("uid") {
+            let Some(rec) = q.get(uid)? else {
+                return Ok(PageView { title: "완료 기록".into(), blocks: vec![tabs(true), notice("warning", "그 날짜의 기록이 없어요.")] });
+            };
+            let full: Vec<Item> = log_items(&rec, today_days());
+            let mut blocks = vec![tabs(true), Block::Heading(rec.title.clone())];
+            if full.is_empty() {
+                blocks.push(Block::Text("이 날 완료한 일이 없어요.".into()));
+            } else {
+                blocks.push(Block::Items(full));
+            }
+            blocks.push(Block::Actions(vec![("날짜 목록".into(), "/p/todo-log".into())]));
+            return Ok(PageView { title: "완료 기록".into(), blocks });
+        }
+        let mut list = q.list(&ListFilter { kind: Some(LOG_KIND.into()), ..Default::default() }, ListOrder::Title, 5000)?;
+        list.sort_by(|a, b| b.fields.get("날짜").cmp(&a.fields.get("날짜")));
+        let items: Vec<Item> = list
+            .iter()
+            .map(|r| {
+                let date = r.fields.get("날짜").cloned().unwrap_or_default();
+                let wd = date_days(&date).map(|d| ["월", "화", "수", "목", "금", "토", "일"][(d + 3).rem_euclid(7) as usize]).unwrap_or("");
+                Item {
+                    title: format!("{date} ({wd})"),
+                    subtitle: None,
+                    href: Some(format!("/p/todo-log?uid={}", url_encode(&r.uid))),
+                    badge: Some(format!("완료 {}개", r.fields.get("개수").cloned().unwrap_or_default())),
+                }
+            })
+            .collect();
+        let mut blocks = vec![tabs(true)];
+        if items.is_empty() {
+            blocks.push(Block::Text("아직 완료 기록이 없어요. 할 일을 체크하면 그날 날짜로 기록돼요.".into()));
+        } else {
+            blocks.push(Block::Items(items));
+        }
+        blocks.push(Block::Text(format!("완료한 할 일은 할 일 폴더의 '{LOG_DIR}/날짜.md' 문서에 날짜별로 남아요.")));
+        Ok(PageView { title: "완료 기록".into(), blocks })
+    }
+}
+
+/// 그날 문서의 줄(`_lines` 속성)을 화면 목록으로
+fn log_items(rec: &Record, today: i64) -> Vec<Item> {
+    rec.fields
+        .get("_lines")
+        .map(|s| s.split('\u{1f}').filter_map(parse_log_line).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(t, time)| {
+            let mut sub = Vec::new();
+            if let Some(tm) = time {
+                sub.push(format!("완료 {tm}"));
+            }
+            if let Some(d) = &t.due {
+                sub.push(format!("마감 {}", due_label(d, today)));
+            }
+            if let Some(c) = t.customer() {
+                sub.push(c);
+            }
+            Item {
+                title: t.text.clone(),
+                subtitle: (!sub.is_empty()).then(|| sub.join(" · ")),
+                href: None,
+                badge: None,
+            }
+        })
+        .collect()
 }
 
 /// 지금 시각 HH:MM (한국 시간)
@@ -391,12 +542,15 @@ impl Adapter for TodoAdapter {
         ADAPTER
     }
 
-    /// 원본 폴더 바로 아래의 할일.md 만 읽는다 (vault 전체를 원본으로 써도 다른 문서의 체크 상자는 건드리지 않음).
+    /// 원본 폴더 바로 아래의 할일.md 와 `완료 기록/날짜.md` 만 읽는다 (다른 문서의 체크 상자는 건드리지 않음).
     fn accepts(&self, rel_path: &Path) -> bool {
-        rel_path == Path::new(FILE)
+        rel_path == Path::new(FILE) || log_date_of(rel_path).is_some()
     }
 
     fn read(&self, ctx: &SourceContext, rel_path: &Path) -> Result<Vec<Record>, AdapterError> {
+        if let Some(date) = log_date_of(rel_path) {
+            return read_log(ctx, rel_path, &date);
+        }
         let full = ctx.root.join(rel_path);
         let content = std::fs::read_to_string(&full)?;
         let mtime = std::fs::metadata(&full)
@@ -616,7 +770,10 @@ impl PageProvider for TodoPage {
         let show = params.get("show").map(String::as_str).unwrap_or("open");
         let customer = params.get("customer").cloned().unwrap_or_default();
         let all = rows(q)?;
-        let mut blocks = vec![Block::Form(add_form(q, &Params::new(), "/p/todo"))];
+        let mut blocks = vec![
+            Block::Chips(vec![("할 일".into(), "/p/todo".into(), true), ("완료 기록".into(), "/p/todo-log".into(), false)]),
+            Block::Form(add_form(q, &Params::new(), "/p/todo")),
+        ];
 
         let n_open = all.iter().filter(|r| !is_done(r)).count();
         let n_done = all.len() - n_open;
@@ -898,7 +1055,12 @@ mod tests {
         let back = log_remove(&doc2, &base).unwrap();
         assert!(back.contains("# 2026-12-16 완료한 일") && !back.contains("패치") && back.contains("견적"));
         assert!(log_remove(&back, &base).is_none());
-        assert_eq!(log_path("2026-12-16"), "할일 완료/2026-12-16.md");
+        assert_eq!(log_path("2026-12-16"), "완료 기록/2026-12-16.md");
+        assert_eq!(log_date_of(Path::new("완료 기록/2026-12-16.md")).as_deref(), Some("2026-12-16"));
+        assert!(log_date_of(Path::new("완료 기록/메모.md")).is_none() && log_date_of(Path::new("x/완료 기록/2026-12-16.md")).is_none());
+        let (t, time) = parse_log_line("- [x] 패치 📅 2026-12-20 #KCB (완료 10:05)").unwrap();
+        assert_eq!((t.text.as_str(), t.due.as_deref(), time.as_deref()), ("패치", Some("2026-12-20"), Some("10:05")));
+        assert!(parse_log_line("# 제목").is_none());
     }
 
     #[test]
