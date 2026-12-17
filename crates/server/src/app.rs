@@ -663,13 +663,18 @@ mod tests {
         ];
         let (s, loc, _) = post(&app, "/a/work-new", &form, Some("https://ewm.test")).await;
         assert_eq!(s, StatusCode::SEE_OTHER, "저장 후 문서로 이동");
-        let path = dir.path().join("vault/작업 기록/2026-12-22_가나다전자_OS 업그레이드.md");
+        let path = dir.path().join("vault/작업 기록/[가나다전자] OS 업그레이드_2026-12-22.md");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("work_date: 2026-12-22\n") && text.contains("## 사전 작업\n\n- [ ] 백업 확인\n- [ ] 승인 메일\n"));
+        // 같은 이름으로 한 번 더 저장하면 " (2)" 를 붙인 새 파일
+        let (s2, loc2, _) = post(&app, "/a/work-new", &form, Some("https://ewm.test")).await;
+        assert_eq!(s2, StatusCode::SEE_OTHER);
+        assert!(dir.path().join("vault/작업 기록/[가나다전자] OS 업그레이드_2026-12-22 (2).md").exists(), "{loc2}");
+        std::fs::remove_file(dir.path().join("vault/작업 기록/[가나다전자] OS 업그레이드_2026-12-22 (2).md")).unwrap();
 
         // 작업 문서 목록에만 보이고 기술 문서 목록에는 없음
         let (_, b) = get(&app, "/p/workdocs").await;
-        assert!(b.contains("OS 업그레이드") && b.contains("체크 0/3") && b.contains("가나다전자"));
+        assert!(b.contains("[가나다전자] OS 업그레이드_2026-12-22") && b.contains("체크 0/3"), "목록 제목은 파일 이름");
         let (_, b) = get(&app, "/p/docs").await;
         assert!(!b.contains("OS 업그레이드"));
         // 문서 보기: 진행·한국어 속성 이름, 작업 문서 메뉴가 선택됨
@@ -678,7 +683,7 @@ mod tests {
         assert!(b.contains("class=\"on\" href=\"/p/workdocs\"") || b.contains("href=\"/p/workdocs\" class=\"on\"") || b.contains("on\" href=\"/p/workdocs"));
 
         // 체크: 두 번째 항목만 바뀜
-        let uid = "doc:작업 기록/2026-12-22_가나다전자_OS 업그레이드.md";
+        let uid = "doc:작업 기록/[가나다전자] OS 업그레이드_2026-12-22.md";
         let (s, _, _) = post(&app, "/a/doc-check", &[("uid", uid), ("i", "1"), ("done", "1")], Some("https://ewm.test")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let text = std::fs::read_to_string(&path).unwrap();

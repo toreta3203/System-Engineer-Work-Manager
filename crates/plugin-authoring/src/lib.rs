@@ -576,11 +576,15 @@ pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, d
     md
 }
 
-/// 작업 문서 파일 이름: `작업일_고객사_작업명` (빈 값은 건너뜀)
+/// 작업 문서 파일 이름: `[고객사] 작업명_작업일` (빈 값은 건너뜀).
+/// 각 부분은 파일 이름에 못 쓰는 문자를 바꾼 뒤 붙이므로, 고객사를 감싼 [ ] 만 남는다.
 pub fn work_file_name(date: &str, customer: &str, title: &str) -> String {
-    let parts: Vec<String> =
-        [date, customer, title].iter().map(|p| safe_file_name(p)).filter(|p| !p.is_empty()).collect();
-    safe_file_name(&parts.join("_"))
+    let (c, t, d) = (safe_file_name(customer), safe_file_name(title), safe_file_name(date));
+    let mut name = if c.is_empty() { t } else if t.is_empty() { format!("[{c}]") } else { format!("[{c}] {t}") };
+    if !d.is_empty() {
+        name = if name.is_empty() { d } else { format!("{name}_{d}") };
+    }
+    name
 }
 
 /// 고치기 화면에서 받은 값.
@@ -960,7 +964,7 @@ impl WorkNew {
         }
         fields.push(ai_button());
         let mut blocks: Vec<Block> = msg.into_iter().collect();
-        blocks.push(Block::Text(format!("'{}/' 폴더에 '작업일_고객사_작업명.md' 이름으로 저장됩니다.", work_folder(&src))));
+        blocks.push(Block::Text(format!("'{}/' 폴더에 '[고객사] 작업명_작업일.md' 이름으로 저장됩니다.", work_folder(&src))));
         blocks.push(Block::Form(Form { action: "/a/work-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/workdocs".into()) }));
         Ok(PageView { title: "작업 문서 작성".into(), blocks })
     }
@@ -1003,7 +1007,19 @@ impl ActionProvider for WorkNew {
             "save_ai" => form.get(POLISHED).map(|p| p.replace("\r\n", "\n")).filter(|p| !p.trim().is_empty()).unwrap_or(md),
             _ => md,
         };
-        match ctx.writer.write(&src.id, &rel, md.as_bytes(), None) {
+        // 같은 이름의 파일이 있으면 " (2)", " (3)" … 을 붙여 새 파일로 저장한다
+        let mut rel = rel;
+        let mut n = 1;
+        let res = loop {
+            match ctx.writer.write(&src.id, &rel, md.as_bytes(), None) {
+                Err(WriteError::AlreadyExists(_)) if n < 50 => {
+                    n += 1;
+                    rel = if folder.is_empty() { format!("{name} ({n}).md") } else { format!("{folder}/{name} ({n}).md") };
+                }
+                r => break r,
+            }
+        };
+        match res {
             Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&format!("doc:{rel}"))) }),
             Err(WriteError::AlreadyExists(_)) => Ok(ActionResult::Page(self.page(
                 ctx,
@@ -1630,7 +1646,9 @@ mod tests {
         assert!(md.contains("## 사전 작업\n\n- [ ] 백업\n- [ ] 승인\n"));
         assert!(md.contains("## 작업 내용\n\n- [ ] 업그레이드\n"));
         assert!(md.contains("## 확인 및 점검\n\n\n## 특이 사항\n\n메모\n"));
-        assert_eq!(work_file_name("2026-12-22", "KCB", "OS/업그레이드"), "2026-12-22_KCB_OS-업그레이드");
+        assert_eq!(work_file_name("2026-12-22", "KCB", "OS/업그레이드"), "[KCB] OS-업그레이드_2026-12-22");
+        assert_eq!(work_file_name("2026-12-22", "", "점검"), "점검_2026-12-22");
+        assert_eq!(work_file_name("", "A[B]", "점검"), "[A-B-] 점검");
         assert_eq!(work_file_name("", "", "점검"), "점검");
     }
 

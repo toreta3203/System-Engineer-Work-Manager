@@ -137,6 +137,12 @@ impl Adapter for ObsidianAdapter {
         }
         let work_folder = ctx.options.get("work_folder").map(String::as_str).unwrap_or(DEFAULT_WORK_FOLDER);
         let doc_kind = if is_in_folder(&path, work_folder) { "workdoc" } else { "doc" };
+        // 작업 문서는 파일 이름("[고객사] 작업명_작업일")을 제목으로 보여 준다 (Obsidian 과 같은 이름)
+        if doc_kind == "workdoc" {
+            if let Some(stem) = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).filter(|s| !s.trim().is_empty()) {
+                parsed.title = stem.to_string();
+            }
+        }
 
         let mut out = Vec::with_capacity(1 + parsed.code_blocks.len());
         for (i, cb) in parsed.code_blocks.drain(..).enumerate() {
@@ -585,6 +591,7 @@ mod tests {
         let ctx = SourceContext { source_id: "vault".into(), root: dir.path().to_path_buf(), options: Default::default() };
         let recs = ObsidianAdapter::default().read(&ctx, Path::new("작업 기록/w.md")).unwrap();
         assert_eq!(recs[0].kind, "workdoc");
+        assert_eq!(recs[0].title, "w"); // 작업 문서는 파일 이름이 제목
         assert_eq!(recs[0].fields["_tasks_done"], "1");
         assert_eq!(recs[0].fields["_tasks_total"], "2");
     }

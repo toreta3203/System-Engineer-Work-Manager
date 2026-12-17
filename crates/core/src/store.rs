@@ -17,7 +17,7 @@ pub const HL_END: char = '\u{2}';
 const SCHEMA_VERSION: i64 = 1;
 /// 어댑터가 만드는 레코드 모양이 바뀌면 올린다. 다르면 다음 색인 때 모든 파일을 다시 읽는다
 /// (3: 작업 문서 kind = "workdoc", 체크 항목 수 필드, 파일 시각 밀리초).
-const CONTENT_VERSION: &str = "3";
+const CONTENT_VERSION: &str = "4";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
