@@ -158,6 +158,34 @@ struct DocPage;
 
 const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
 
+/// 문서 속성의 화면 이름 (저장 키는 그대로). 설정 doc_properties 의 `키=이름` 이 있으면 그것이 먼저.
+const PROPERTY_LABELS: &[(&str, &str)] = &[
+    ("category", "분류"),
+    ("customer", "고객사"),
+    ("vendor", "제조사"),
+    ("model", "모델"),
+    ("serial", "시리얼"),
+    ("os", "OS / 버전"),
+    ("created", "작성일"),
+    ("updated", "수정일"),
+    ("date", "작업일"),
+    ("title", "제목"),
+    ("version", "버전"),
+];
+
+pub fn property_label(key: &str, configured: Option<&str>) -> String {
+    if let Some(list) = configured {
+        for part in list.split(',') {
+            if let Some((k, l)) = part.split_once('=') {
+                if k.trim() == key && !l.trim().is_empty() {
+                    return l.trim().to_string();
+                }
+            }
+        }
+    }
+    PROPERTY_LABELS.iter().find(|(k, _)| *k == key).map(|(_, l)| l.to_string()).unwrap_or_else(|| key.to_string())
+}
+
 impl PageProvider for DocPage {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
         let uid = params.get("uid").cloned().unwrap_or_default();
@@ -185,9 +213,10 @@ impl PageProvider for DocPage {
         if !doc.tags.is_empty() {
             props.push(("태그".into(), doc.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")));
         }
+        let labels = doc.fields.get("_labels").map(String::as_str);
         for (k, v) in &doc.fields {
-            if !HIDDEN_FIELDS.contains(&k.as_str()) {
-                props.push((k.clone(), v.clone()));
+            if !HIDDEN_FIELDS.contains(&k.as_str()) && !k.starts_with('_') {
+                props.push((property_label(k, labels), v.clone()));
             }
         }
         if let Some(err) = doc.fields.get("properties_error") {
@@ -356,6 +385,15 @@ impl DashboardCardProvider for RecentDocsCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_labels() {
+        assert_eq!(property_label("customer", None), "고객사");
+        assert_eq!(property_label("category", None), "분류");
+        assert_eq!(property_label("created", None), "작성일");
+        assert_eq!(property_label("serial", Some("customer=고객사, serial=시리얼 넘버")), "시리얼 넘버");
+        assert_eq!(property_label("ticket", Some("ticket")), "ticket");
+    }
 
     #[test]
     fn fence_longer_than_content() {

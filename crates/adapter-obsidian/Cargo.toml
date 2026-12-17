@@ -9,6 +9,7 @@ license.workspace = true
 ewm-core-api.workspace = true
 serde_yaml.workspace = true
 walkdir.workspace = true
+unicode-normalization.workspace = true
 percent-encoding.workspace = true
 
 [dev-dependencies]

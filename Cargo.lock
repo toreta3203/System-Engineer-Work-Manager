@@ -493,6 +493,7 @@ dependencies = [
  "percent-encoding",
  "serde_yaml",
  "tempfile",
+ "unicode-normalization",
  "walkdir",
 ]
 

@@ -44,7 +44,8 @@ const NAME_CACHE_TTL: Duration = Duration::from_secs(20);
 
 impl ObsidianAdapter {
     fn resolve_link(&self, root: &Path, target: &str) -> Option<String> {
-        let target = target.trim();
+        let target = nfc(target.trim());
+        let target = target.as_str();
         if target.is_empty() {
             return None;
         }
@@ -75,7 +76,7 @@ fn scan_names(root: &Path) -> HashMap<String, String> {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "md") {
             if let (Some(stem), Ok(rel)) = (p.file_stem(), p.strip_prefix(root)) {
-                m.entry(stem.to_string_lossy().to_lowercase()).or_insert_with(|| rel_string(rel));
+                m.entry(nfc(&stem.to_string_lossy()).to_lowercase()).or_insert_with(|| rel_string(rel));
             }
         }
     }
@@ -111,6 +112,10 @@ impl Adapter for ObsidianAdapter {
         let mut fields = parsed.fields;
         fields.insert("open_url".into(), obsidian_url(&vault_name, &path));
         fields.insert("folder".into(), path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default());
+        // 화면에 보일 속성 이름 (설정 doc_properties = "customer=고객사, …")
+        if let Some(l) = ctx.options.get("doc_properties").filter(|l| l.contains('=')) {
+            fields.insert("_labels".into(), l.clone());
+        }
 
         let mut links: Vec<Link> = Vec::new();
         for target in &parsed.wikilinks {
@@ -188,8 +193,16 @@ pub fn obsidian_url(vault: &str, path: &str) -> String {
     )
 }
 
+/// vault 기준 경로. 한글 이름은 NFC로 맞춘다 (macOS·OneDrive는 자모를 나눈 NFD로 저장하기도 해서
+/// 링크·주소·검색에서 같은 이름이 다르게 보이지 않게). 실제 파일 이름은 바꾸지 않는다
+/// (macOS 파일 시스템은 두 방식을 같은 파일로 열어 준다).
 fn rel_string(p: &Path) -> String {
-    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    nfc(&p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+pub fn nfc(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    s.nfc().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -430,6 +443,29 @@ mod tests {
             obsidian_url("Work Vault", "Linux/GRUB 복구.md"),
             "obsidian://open?vault=Work%20Vault&file=Linux%2FGRUB%20%EB%B3%B5%EA%B5%AC"
         );
+    }
+
+    /// macOS·OneDrive 가 자모를 나눠(NFD) 저장한 이름도 NFC 링크로 이어지고, uid 는 NFC
+    #[test]
+    fn nfd_file_names_link_and_normalize() {
+        use unicode_normalization::UnicodeNormalization;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder: String = "기술 문서".nfd().collect();
+        let welcome: String = "환영합니다!.md".nfd().collect();
+        std::fs::create_dir_all(root.join(&folder)).unwrap();
+        std::fs::write(root.join(&folder).join(&welcome), "# 환영\n").unwrap();
+        std::fs::write(root.join(&folder).join("테스트.md"), "# 테스트\n[[환영합니다!]]\n").unwrap();
+        let ctx = SourceContext { source_id: "vault".into(), root: root.to_path_buf(), options: Default::default() };
+        let a = ObsidianAdapter::default();
+        let rel = std::path::PathBuf::from(&folder).join("테스트.md");
+        let recs = a.read(&ctx, &rel).unwrap();
+        assert_eq!(recs[0].uid, "doc:기술 문서/테스트.md");
+        assert_eq!(recs[0].source.path, "기술 문서/테스트.md");
+        assert_eq!(recs[0].links.len(), 1, "자모 분리 이름도 링크로 이어짐");
+        assert_eq!(recs[0].links[0].to_uid, "doc:기술 문서/환영합니다!.md");
+        let rel = std::path::PathBuf::from(&folder).join(&welcome);
+        assert_eq!(a.read(&ctx, &rel).unwrap()[0].uid, "doc:기술 문서/환영합니다!.md");
     }
 
     #[test]
