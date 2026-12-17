@@ -270,6 +270,9 @@ details.fgroup > .fgroup-body > .hint:first-child { margin: 0 0 12px; }
     transition: block-size var(--mid) var(--ease), opacity var(--mid) var(--ease), content-visibility var(--mid) allow-discrete;
   }
   details.fgroup[open]::details-content, details.dsec[open]::details-content { block-size: auto; opacity: 1; }
+  /* 펼친 묶음 안의 자동완성 선택지 목록이 열려 있는 동안은 잘라내지 않는다 — 선택지 목록이 묶음 아래로 나와야 보인다 */
+  details.fgroup[open]:has(.combo-list:not([hidden]))::details-content,
+  details.dsec[open]:has(.combo-list:not([hidden]))::details-content { overflow: visible; }
 }
 
 /* 저장 버튼 줄: 긴 양식에서도 늘 보이게 */
