@@ -823,3 +823,7 @@ input { text-overflow: ellipsis; }
 
 /* 본문 내용 뒤에 오는 버튼 줄은 위 내용과 띄운다 (예시: 정리 실행 결과 아래의 승인 대기·검토함·현황). */
 [data-layout="ide"] .actions:not(:first-child), .actions:not(:first-child) { margin-top: 16px; }
+
+/* 통계 카드: 보조 글이 좁으면 단어 중간에서 끊지 않고 통째로 다음 줄로 */
+[data-layout="ide"] .stat { flex-wrap: wrap; row-gap: 2px; }
+[data-layout="ide"] .stat span { white-space: nowrap; }

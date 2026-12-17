@@ -898,13 +898,20 @@ fn error_card(msg: &str) -> Card {
 fn index_card(app: &App) -> Card {
     let st = app.indexer.status();
     let now = unix_now();
-    let (value, label) = match st.last_run {
-        Some(t) => (relative_time(t, now), "마지막 색인".to_string()),
-        None => ("대기".to_string(), "첫 색인 전".to_string()),
-    };
     let warn = !st.warnings.is_empty() || st.sources.iter().any(|s| !s.available);
+    let value = if st.last_run.is_none() {
+        "Waiting".to_string()
+    } else if warn {
+        "Check source".to_string()
+    } else {
+        "OK".to_string()
+    };
+    let label = match st.last_run {
+        Some(t) => format!("Indexed {}", relative_time_en(t, now)),
+        None => "Not indexed yet".to_string(),
+    };
     Card {
-        title: if warn { format!("색인 상태 · 경고 {}건", st.warnings.len()) } else { "색인 상태".into() },
+        title: if warn { format!("Indexing 상태 · 경고 {}건", st.warnings.len()) } else { "Indexing 상태".into() },
         content: CardContent::Stat { value, label },
         href: Some("/settings".into()),
         tone: warn.then(|| "warning".into()),
