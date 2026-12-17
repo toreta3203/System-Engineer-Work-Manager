@@ -274,7 +274,7 @@ const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
 const PROPERTY_LABELS: &[(&str, &str)] = &[
     ("category", "분류"),
     ("customer", "고객사"),
-    ("project", "프로젝트명"),
+    ("project", "프로젝트"),
     ("vendor", "제조사"),
     ("model", "모델"),
     ("serial", "시리얼"),

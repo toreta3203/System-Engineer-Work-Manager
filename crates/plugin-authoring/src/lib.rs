@@ -68,7 +68,7 @@ pub const PROJECT_MARK: char = '\u{1f}';
 
 /// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
 pub const CHOICE_FIELDS: &[(&str, &str)] =
-    &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("project", "프로젝트명"), ("tags", "태그")];
+    &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("project", "프로젝트"), ("tags", "태그")];
 
 /// 처음 쓰는 선택지.
 pub fn default_choices() -> BTreeMap<String, Vec<String>> {
@@ -367,7 +367,7 @@ fn work_meta_fields(ctx: &ActionCtx, get: &dyn Fn(&str) -> String, new: bool) ->
         FormField::new("prop_customer", "고객사", field_kind(&opts, "customer"))
             .value(get("prop_customer"))
             .placeholder("선택하거나 직접 입력하십시오"),
-        FormField::new("prop_project", "프로젝트명", field_kind(&opts, "project")).value(get("prop_project")).placeholder("해당 프로젝트가 있으면 입력하십시오"),
+        FormField::new("prop_project", "프로젝트", field_kind(&opts, "project")).value(get("prop_project")).placeholder("해당 프로젝트가 있으면 입력하십시오"),
         title,
         FormField::new("prop_work_date", "작업일", FieldKind::Date).value(get("prop_work_date")),
         FormField::new("prop_target", "대상", FieldKind::Text).value(get("prop_target")).placeholder("장비 또는 호스트 이름을 입력하십시오"),
@@ -607,7 +607,7 @@ pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, d
     md
 }
 
-/// 작업 문서 파일 이름: `고객사_프로젝트명_작업명_작업일` (빈 값은 건너뜀)
+/// 작업 문서 파일 이름: `고객사_프로젝트_작업명_작업일` (빈 값은 건너뜀)
 pub fn work_file_name(date: &str, customer: &str, project: &str, title: &str) -> String {
     let parts: Vec<String> =
         [customer, project, title, date].iter().map(|p| safe_file_name(p)).filter(|p| !p.is_empty()).collect();
@@ -991,7 +991,7 @@ impl WorkNew {
         }
         fields.push(ai_button());
         let mut blocks: Vec<Block> = msg.into_iter().collect();
-        blocks.push(Block::Text(format!("'{}/' 폴더에 '고객사_프로젝트명_작업명_작업일.md' 이름으로 저장됩니다. 비어 있는 항목은 빠집니다.", work_folder(&src))));
+        blocks.push(Block::Text(format!("'{}/' 폴더에 '고객사_프로젝트_작업명_작업일.md' 이름으로 저장됩니다. 비어 있는 항목은 빠집니다.", work_folder(&src))));
         blocks.push(Block::Form(Form { action: "/a/work-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/workdocs".into()) }));
         Ok(PageView { title: "작업 문서 작성".into(), blocks })
     }

@@ -1308,7 +1308,7 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
             @let manual = mode == "manual";
             @let table = TABLE_FIELDS.contains(key);
             @let proj = *key == "project";
-            @let (row_word, item_word) = if proj { ("고객사", "프로젝트명") } else { ("제품 이름", "버전") };
+            @let (row_word, item_word) = if proj { ("고객사", "프로젝트") } else { ("제품 이름", "버전") };
             details.fgroup.choice-admin id=(format!("choice-{key}")) data-field=(key) data-sort=(mode) {
                 summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } span.chev aria-hidden="true" {} }
                 div.fgroup-body {
@@ -1323,7 +1323,7 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
                         }
                         @if manual { span.choice-sort-hint { "⋮⋮ 를 끌거나 Alt+↑↓ 로 순서를 바꿉니다." } }
                         @else if mode == "usage" { span.choice-sort-hint { "문서·표·일정에 사용된 횟수가 많은 순서입니다." } }
-                        @else if proj { span.choice-sort-hint { "고객사 이름순, 프로젝트명 이름순입니다. 고객사를 고르면 작성 화면에 그 고객사의 프로젝트명만 표시됩니다." } }
+                        @else if proj { span.choice-sort-hint { "고객사 이름순, 프로젝트 이름순입니다. 고객사를 고르면 작성 화면에 그 고객사의 프로젝트만 표시됩니다." } }
                         @else if table { span.choice-sort-hint { "제품 이름순, 버전은 최신 버전 먼저입니다." } }
                     }
                     @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
@@ -1349,7 +1349,7 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
                                 }
                             }
                         }
-                        form.inline-add.pv-new method="post" action="/settings/choices" {
+                        form.inline-add.pv-new.proj[proj] method="post" action="/settings/choices" {
                             input type="hidden" name="op" value="add";
                             input type="hidden" name="field" value=(key);
                             input type="text" name="product" placeholder=(row_word) autocomplete="off" required[!proj];

@@ -1,4 +1,4 @@
-// 작업 문서 작성 (/a/work-new): 고객사를 고르면 프로젝트명 자동완성에 그 고객사의 프로젝트만 보이는지.
+// 작업 문서 작성 (/a/work-new): 고객사를 고르면 프로젝트 자동완성에 그 고객사의 프로젝트만 보이는지.
 // run.sh 가 시험용 서버에 KCB|차세대 구축, 우리은행|망분리, 미지정 프로젝트 하나를 미리 등록한다.
 (function () {
   var R = [];
@@ -9,7 +9,7 @@
     var proj = document.querySelector('input[name="prop_project"]');
     var list = document.getElementById(proj.getAttribute("data-choices"));
     function vis() { return Array.prototype.filter.call(list.querySelectorAll("li[data-v]"), function (o) { return !o.hidden; }).map(function (o) { return o.getAttribute("data-v"); }); }
-    t("프로젝트명 칸은 고객사에 딸림", proj.getAttribute("data-depends") === "prop_customer");
+    t("프로젝트 칸은 고객사에 딸림", proj.getAttribute("data-depends") === "prop_customer");
 
     type(cust, ""); proj.focus(); proj.dispatchEvent(new Event("focus"));
     var all = vis();
