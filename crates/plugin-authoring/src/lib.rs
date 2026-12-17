@@ -63,6 +63,9 @@ pub const WORK_STATUSES: &[&str] = &["계획", "진행 중", "완료", "취소"]
 /// 작업 문서를 저장할 폴더 (원본 options `work_folder` 가 있으면 그것)
 pub const DEFAULT_WORK_FOLDER: &str = "작업 기록";
 
+/// 프로젝트명 선택지에서 프로젝트와 고객사를 나누는 표시 (화면이 data-c 로 바꾼다)
+pub const PROJECT_MARK: char = '\u{1f}';
+
 /// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
 pub const CHOICE_FIELDS: &[(&str, &str)] =
     &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("project", "프로젝트명"), ("tags", "태그")];
@@ -238,7 +241,7 @@ fn choice_options(ctx: &ActionCtx) -> BTreeMap<&'static str, Vec<String>> {
     let mut seen: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
     let recs = ctx.query.list(&ListFilter::default(), ListOrder::Title, 5000).unwrap_or_default();
     for r in &recs {
-        for (key, fields) in [("customer", &["customer"][..]), ("project", &["project"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..])] {
+        for (key, fields) in [("customer", &["customer"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..])] {
             for f in fields {
                 if let Some(v) = r.fields.get(*f).map(|v| v.trim()) {
                     if !v.is_empty() && v.chars().count() <= 60 && !v.chars().any(char::is_control) {
@@ -250,9 +253,36 @@ fn choice_options(ctx: &ActionCtx) -> BTreeMap<&'static str, Vec<String>> {
     }
     let tags: BTreeSet<String> = ctx.query.tags("doc").unwrap_or_default().into_iter().map(|(t, _)| t).collect();
     seen.insert("tags", tags);
+    // 프로젝트명: 등록된 "고객사|프로젝트" 와 문서에 쓰인 (고객사, 프로젝트) 를 "프로젝트\u{1f}고객사" 로 넘긴다.
+    // 화면은 고객사를 고르면 그 고객사의 프로젝트만 보인다.
+    let mut projects: Vec<String> = Vec::new();
+    let mut push = |c: &str, p: &str| {
+        let (c, p) = (c.trim(), p.trim());
+        if p.is_empty() || p.chars().count() > 60 || p.chars().any(char::is_control) || c.chars().any(char::is_control) {
+            return;
+        }
+        let v = format!("{p}{PROJECT_MARK}{c}");
+        if projects.len() < 500 && !projects.iter().any(|o| o.eq_ignore_ascii_case(&v)) {
+            projects.push(v);
+        }
+    };
+    for e in ctx.choices.get("project").cloned().unwrap_or_default() {
+        match e.split_once('|') {
+            Some((c, p)) => push(c, p),
+            None => push("", &e),
+        }
+    }
+    for r in &recs {
+        if let Some(p) = r.fields.get("project") {
+            push(r.fields.get("customer").map(String::as_str).unwrap_or(""), p);
+        }
+    }
     CHOICE_FIELDS
         .iter()
         .map(|(k, _)| {
+            if *k == "project" {
+                return (*k, std::mem::take(&mut projects));
+            }
             let mut out: Vec<String> = ctx.choices.get(*k).or(defaults.get(*k)).cloned().unwrap_or_default();
             for v in seen.remove(k).unwrap_or_default() {
                 if out.len() >= 300 {

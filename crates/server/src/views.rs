@@ -777,16 +777,23 @@ fn info_button(help: &str) -> Markup {
 /// Tab/↓ 로 후보로 옮겨 Enter 로 넣는다. 동작은 app.js 의 combobox.
 fn combo(fd: &FormField, options: &[String], multi: bool) -> Markup {
     let id = format!("ch-{}", fd.name);
+    // 프로젝트명처럼 "값\u{1f}고객사" 로 온 선택지는 고객사 칸에 따라 걸러 보인다
+    let mark = ewm_plugin_authoring::PROJECT_MARK;
+    let paired = options.iter().any(|o| o.contains(mark));
     html! {
         span.combo {
             input type="text" name=(fd.name) value=(fd.value) required[fd.required]
                 placeholder=[fd.placeholder.as_deref()] autocomplete="off" autocapitalize="off" spellcheck="false"
                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls=(id)
-                data-choices=(id) data-multi[multi];
+                data-choices=(id) data-multi[multi] data-depends=[paired.then_some("prop_customer")];
             @if !options.is_empty() {
                 ul.combo-list id=(id) role="listbox" hidden {
                     @for (i, o) in options.iter().enumerate() {
-                        li role="option" id=(format!("{id}-{i}")) tabindex="-1" data-v=(o) { (o) }
+                        @let (v, c) = o.split_once(mark).unwrap_or((o.as_str(), ""));
+                        li role="option" id=(format!("{id}-{i}")) tabindex="-1" data-v=(v) data-c=[paired.then_some(c)] {
+                            (v)
+                            @if !c.is_empty() { span.combo-sub { (c) } }
+                        }
                     }
                 }
             }
@@ -1300,6 +1307,8 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
             @let mode = app.choices.sort_mode(key);
             @let manual = mode == "manual";
             @let table = TABLE_FIELDS.contains(key);
+            @let proj = *key == "project";
+            @let (row_word, item_word) = if proj { ("고객사", "프로젝트명") } else { ("제품 이름", "버전") };
             details.fgroup.choice-admin id=(format!("choice-{key}")) data-field=(key) data-sort=(mode) {
                 summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } span.chev aria-hidden="true" {} }
                 div.fgroup-body {
@@ -1314,15 +1323,17 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
                         }
                         @if manual { span.choice-sort-hint { "⋮⋮ 를 끌거나 Alt+↑↓ 로 순서를 바꿉니다." } }
                         @else if mode == "usage" { span.choice-sort-hint { "문서·표·일정에 사용된 횟수가 많은 순서입니다." } }
+                        @else if proj { span.choice-sort-hint { "고객사 이름순, 프로젝트명 이름순입니다. 고객사를 고르면 작성 화면에 그 고객사의 프로젝트명만 표시됩니다." } }
                         @else if table { span.choice-sort-hint { "제품 이름순, 버전은 최신 버전 먼저입니다." } }
                     }
                     @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
                     @if table {
                         div.pv-table {
-                            @for (product, vers) in product_rows(&list) {
+                            @for (product, vers) in product_rows(key, &list) {
+                                @let shown = if product.is_empty() { "고객사 미지정".to_string() } else { product.clone() };
                                 div.pv-row data-product=(product) tabindex=[manual.then_some("0")] {
                                     @if manual { span.pv-handle aria-hidden="true" title="끌어서 순서 변경" { "⋮⋮" } }
-                                    span.pv-name { (product) }
+                                    span.pv-name.muted[product.is_empty()] { (shown) }
                                     div.pv-vers {
                                         @for (ver, full) in &vers {
                                             (remove_form(key, full, ver.as_deref().unwrap_or("(버전 없음)")))
@@ -1331,8 +1342,8 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
                                             input type="hidden" name="op" value="add";
                                             input type="hidden" name="field" value=(key);
                                             input type="hidden" name="product" value=(product);
-                                            input.pv-add-input type="text" name="version" placeholder="버전" autocomplete="off" required aria-label=(format!("{product} 버전 추가"));
-                                            button.pv-plus type="button" title=(format!("{product}에 버전 추가")) aria-label=(format!("{product}에 버전 추가")) { "+" }
+                                            input.pv-add-input type="text" name="version" placeholder=(item_word) autocomplete="off" required aria-label=(format!("{shown} {item_word} 추가"));
+                                            button.pv-plus type="button" title=(format!("{shown}에 {item_word} 추가")) aria-label=(format!("{shown}에 {item_word} 추가")) { "+" }
                                         }
                                     }
                                 }
@@ -1341,8 +1352,8 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
                         form.inline-add.pv-new method="post" action="/settings/choices" {
                             input type="hidden" name="op" value="add";
                             input type="hidden" name="field" value=(key);
-                            input type="text" name="product" placeholder="제품 이름" autocomplete="off" required;
-                            input type="text" name="version" placeholder="버전" autocomplete="off";
+                            input type="text" name="product" placeholder=(row_word) autocomplete="off" required[!proj];
+                            input type="text" name="version" placeholder=(item_word) autocomplete="off" required[proj];
                             button.btn.secondary type="submit" { "추가" }
                         }
                     } @else {

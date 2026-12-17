@@ -20,6 +20,10 @@ if [ -x "${EWM_BIN:-}" ]; then
   for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:8099/ >/dev/null && break; sleep 0.5; done
   "$BIN" "http://127.0.0.1:8099/settings" "$DIR/choices.test.js"
   "$BIN" "http://127.0.0.1:8099/p/todo" "$DIR/todo.test.js"
+  for v in "product=KCB&version=차세대 구축" "product=우리은행&version=망분리" "product=&version=공통 점검"; do
+    curl -s -o /dev/null -H "Origin: http://127.0.0.1:8099" --data-urlencode "op=add" --data-urlencode "field=project" --data "$(echo "$v" | sed 's/ /%20/g')" http://127.0.0.1:8099/settings/choices
+  done
+  "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/project.test.js"
 else
   echo "(선택지 관리 시험은 EWM_BIN=target/debug/ewm 을 주면 시험용 서버로 돌립니다)"
 fi

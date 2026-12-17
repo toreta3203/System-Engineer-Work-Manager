@@ -187,7 +187,12 @@
     function filter() {
       var raw = query(), q = normKey(raw), qc = /^[ㄱ-ㅎ]+$/.test(raw);
       var chosen = multi ? parts().slice(0, -1).map(function (x) { return normKey(x); }) : [];
+      // 고객사에 딸린 선택지(프로젝트명): 고객사가 있으면 그 고객사 것만
+      var dep = inp.getAttribute("data-depends") && inp.form && inp.form.querySelector('[name="' + inp.getAttribute("data-depends") + '"]');
+      var depKey = dep ? normKey(dep.value.trim()) : "";
+      list.classList.toggle("by-dep", !!depKey);
       var hits = opts.filter(function (o) {
+        if (depKey && normKey(o.getAttribute("data-c") || "") !== depKey) return false;
         if (chosen.indexOf(o._k) !== -1) return false;
         if (!q) return true;
         return o._k.indexOf(q) !== -1 || (qc && o._c.indexOf(raw) !== -1);

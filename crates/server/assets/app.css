@@ -890,3 +890,6 @@ input { text-overflow: ellipsis; }
 li.check.is-busy { opacity: .55; pointer-events: none; }
 /* 부분 갱신으로 바꿔 끼운 카드: 펼침 애니메이션 없이 그 높이로 바로 */
 details.fgroup.no-anim, details.fgroup.no-anim::details-content { transition: none !important; }
+/* 선택지 옆 작은 보조 이름 (프로젝트명의 고객사). 고객사로 걸렀을 때는 숨김 */
+.combo-list .combo-sub { margin-left: 8px; color: var(--muted); font-size: 12px; }
+.combo-list.by-dep .combo-sub { display: none; }

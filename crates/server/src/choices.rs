@@ -13,7 +13,21 @@ pub const MAX_LEN: usize = 60;
 pub const MAX_PER_FIELD: usize = 200;
 
 /// 제품 × 버전 표로 보여 주는 칸 (OS·버전, 장비 모델)
-pub const TABLE_FIELDS: &[&str] = &["os", "model"];
+pub const TABLE_FIELDS: &[&str] = &["os", "model", "project"];
+
+/// 프로젝트명은 "고객사|프로젝트" 로 저장한다 (고객사 없이 등록한 것은 프로젝트만)
+pub const PROJECT_SEP: char = '|';
+
+/// 표 칸의 값 → (줄 이름, 칸 안 값). 프로젝트명은 (고객사, 프로젝트), 그 밖은 (제품, 버전).
+pub fn split_entry(field: &str, v: &str) -> (String, Option<String>) {
+    if field == "project" {
+        return match v.split_once(PROJECT_SEP) {
+            Some((c, p)) => (c.trim().to_string(), Some(p.trim().to_string())),
+            None => (String::new(), Some(v.trim().to_string())),
+        };
+    }
+    split_product(v)
+}
 
 /// 정렬 방식 (값, 화면 이름)
 pub const SORT_MODES: &[(&str, &str)] = &[("name", "이름순"), ("usage", "사용 많은 순"), ("manual", "직접 정렬")];
@@ -77,6 +91,14 @@ pub fn sorted(field: &str, list: &[String], mode: &str, usage: &BTreeMap<String,
     match mode {
         "manual" => {}
         "usage" => out.sort_by(|a, b| used(b).cmp(&used(a)).then_with(|| natural_cmp(a, b))),
+        _ if field == "project" => {
+            // 고객사 이름순 (미지정은 끝), 프로젝트 이름순
+            out.sort_by(|a, b| {
+                let (ca, pa) = split_entry(field, a);
+                let (cb, pb) = split_entry(field, b);
+                ca.is_empty().cmp(&cb.is_empty()).then_with(|| natural_cmp(&ca, &cb)).then_with(|| natural_cmp(&pa.unwrap_or_default(), &pb.unwrap_or_default()))
+            });
+        }
         _ if TABLE_FIELDS.contains(&field) => {
             // 제품 이름순, 같은 제품의 버전은 최신(큰 버전) 먼저
             out.sort_by(|a, b| {
@@ -91,10 +113,10 @@ pub fn sorted(field: &str, list: &[String], mode: &str, usage: &BTreeMap<String,
 }
 
 /// 표 칸의 목록을 (제품, [(버전, 원래 값)]) 줄로 묶는다. 제품 순서는 목록에서 처음 나온 순서.
-pub fn product_rows(list: &[String]) -> Vec<(String, Vec<(Option<String>, String)>)> {
+pub fn product_rows(field: &str, list: &[String]) -> Vec<(String, Vec<(Option<String>, String)>)> {
     let mut rows: Vec<(String, Vec<(Option<String>, String)>)> = Vec::new();
     for v in list {
-        let (p, ver) = split_product(v);
+        let (p, ver) = split_entry(field, v);
         match rows.iter_mut().find(|(rp, _)| rp.eq_ignore_ascii_case(&p)) {
             Some((_, vs)) => vs.push((ver, v.clone())),
             None => rows.push((p, vec![(ver, v.clone())])),
@@ -265,6 +287,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_rows_group_by_customer() {
+        let l: Vec<String> = ["공통 점검", "우리은행|망분리", "KCB|차세대", "KCB|DR 훈련"].iter().map(|s| s.to_string()).collect();
+        let rows = product_rows("project", &sorted("project", &l, "name", &BTreeMap::new()));
+        let names: Vec<&str> = rows.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(names, ["KCB", "우리은행", ""], "고객사 이름순, 미지정은 끝");
+        assert_eq!(rows[0].1.iter().map(|(p, _)| p.clone().unwrap()).collect::<Vec<_>>(), ["DR 훈련", "차세대"]);
+        assert_eq!(rows[2].1[0].1, "공통 점검");
+    }
+
+    #[test]
     fn add_remove_persist() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
@@ -294,7 +326,7 @@ mod tests {
         let usage: BTreeMap<String, usize> = [("rocky 9".to_string(), 5), ("rhel 8.10".to_string(), 2)].into();
         assert_eq!(sorted("os", &l, "usage", &usage)[..2], ["Rocky 9".to_string(), "RHEL 8.10".to_string()]);
         assert_eq!(sorted("os", &l, "manual", &usage), l);
-        let rows = product_rows(&sorted("os", &l, "name", &BTreeMap::new()));
+        let rows = product_rows("os", &sorted("os", &l, "name", &BTreeMap::new()));
         assert_eq!(rows[1].0, "RHEL");
         assert_eq!(rows[1].1.iter().map(|(v, _)| v.clone().unwrap()).collect::<Vec<_>>(), vec!["9.10", "9.4", "8.10"]);
     }

@@ -73,6 +73,12 @@ impl App {
         let mut out: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
         let recs = self.query().list(&ewm_core_api::ListFilter::default(), ewm_core_api::ListOrder::Title, 20_000).unwrap_or_default();
         for r in &recs {
+            if let (Some(c), Some(p)) = (r.fields.get("customer").map(|v| v.trim()), r.fields.get("project").map(|v| v.trim())) {
+                if !p.is_empty() {
+                    let k = if c.is_empty() { p.to_lowercase() } else { format!("{c}{}{p}", crate::choices::PROJECT_SEP).to_lowercase() };
+                    *out.entry("project".into()).or_default().entry(k).or_default() += 1;
+                }
+            }
             for (key, fields) in [("customer", &["customer"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..]), ("category", &["category"][..])] {
                 for f in fields {
                     if let Some(v) = r.fields.get(*f).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()) {
@@ -438,10 +444,20 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
         let r = match f.op.as_str() {
             "add" => {
                 // 제품 × 버전 표: 제품 이름과 버전을 따로 받으면 "제품 버전" 으로 합친다
-                let v = match (f.product.trim(), f.version.trim()) {
-                    ("", _) => f.value.clone(),
-                    (p, "") => p.to_string(),
-                    (p, ver) => format!("{p} {ver}"),
+                let v = if f.field == "project" {
+                    // 고객사 × 프로젝트명 표: "고객사|프로젝트" (고객사 없으면 프로젝트만)
+                    match (f.product.trim(), f.version.trim()) {
+                        (_, "") if f.value.trim().is_empty() => String::new(),
+                        (_, "") => f.value.clone(),
+                        ("", p) => p.replace(crate::choices::PROJECT_SEP, "-"),
+                        (c, p) => format!("{}{}{}", c.replace(crate::choices::PROJECT_SEP, "-"), crate::choices::PROJECT_SEP, p.replace(crate::choices::PROJECT_SEP, "-")),
+                    }
+                } else {
+                    match (f.product.trim(), f.version.trim()) {
+                        ("", _) => f.value.clone(),
+                        (p, "") => p.to_string(),
+                        (p, ver) => format!("{p} {ver}"),
+                    }
                 };
                 a.choices.add(&f.field, &v)
             }
