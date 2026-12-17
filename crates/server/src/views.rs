@@ -147,6 +147,18 @@ pub fn layout_head(app: &App, current: &str, title: &str, count: Option<usize>, 
     .into_string()
 }
 
+/// 상태 표시줄용 영문 상대 시각 (just now, 5 min ago, 3 h ago, 2 days ago …)
+fn relative_time_en(ts: i64, now: i64) -> String {
+    let d = (now - ts).max(0);
+    match d {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", d / 60),
+        3600..=86_399 => format!("{} h ago", d / 3600),
+        86_400..=172_799 => "1 day ago".into(),
+        _ => format!("{} days ago", d / 86_400),
+    }
+}
+
 /// IDE 배치 하단 상태 표시줄
 fn status_bar(app: &App) -> Markup {
     let st = app.indexer.status();
@@ -155,13 +167,17 @@ fn status_bar(app: &App) -> Markup {
     let cal = app.calendars.ids().first().map(|id| app.calendars.status(id));
     html! {
         footer.statusbar {
-            span.sb.ok[ok].bad[!ok] { span.sdot {} @if ok { "Indexing : OK" } @else { "Indexing : 원본 확인 필요" } }
-            span.sb { "레코드 " (app.query().count(None).unwrap_or(0)) }
-            span.sb { "색인 " @match st.last_run { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
-            @if let Some(c) = cal {
-                span.sb { "캘린더 " @match (c.error.is_some(), c.last_ok) { (true, _) => "오류", (false, Some(t)) => (relative_time(t, now)), _ => "연결 전" } }
+            @if ok {
+                span.sb.ok title="원본 폴더를 모두 읽고 있습니다." { span.sdot {} "Indexing : OK" }
+            } @else {
+                span.sb.bad title="원본 폴더 중 일부를 읽지 못했습니다. OneDrive 동기화와 폴더 이름을 확인하십시오." { span.sdot {} "Indexing : Check source" }
             }
-            span.sb { "AI " @if app.ai.key().is_some() { "연결됨" } @else { "미설정" } }
+            span.sb { "Records : " (app.query().count(None).unwrap_or(0)) }
+            span.sb { "Last indexed : " @match st.last_run { Some(t) => (relative_time_en(t, now)), None => "never" } }
+            @if let Some(c) = cal {
+                span.sb { "Calendar : " @match (c.error.is_some(), c.last_ok) { (true, _) => "Error", (false, Some(t)) => (relative_time_en(t, now)), _ => "Not connected" } }
+            }
+            span.sb { "AI : " @if app.ai.key().is_some() { "Connected" } @else { "Not set" } }
         }
     }
 }
