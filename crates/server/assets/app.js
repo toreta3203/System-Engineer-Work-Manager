@@ -620,3 +620,32 @@
     i.addEventListener("change", function () { mark(i); });
   });
 })();
+
+// 목록 화면 툴바 검색: 이 화면의 목록을 바로 걸러 보이고, Enter 는 통합 검색으로
+(function () {
+  var box = document.querySelector(".tsearch input");
+  if (!box) return;
+  var CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+  function cho(s) { var o = ""; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); o += c >= 0xac00 && c <= 0xd7a3 ? CHO[Math.floor((c - 0xac00) / 588)] : s[i]; } return o; }
+  var main = document.querySelector("main");
+  var rows = Array.prototype.slice.call(main.querySelectorAll("ul.items > li, ul.hits > li, table tbody tr, .checklist li, .cal-ev"));
+  var none = document.createElement("p");
+  none.className = "tsearch-none"; none.hidden = true; none.textContent = "검색어와 일치하는 항목이 없습니다.";
+  box.closest(".ftoolbar").insertAdjacentElement("afterend", none);
+  box.addEventListener("input", function () {
+    var q = box.value.trim().toLowerCase(), qc = /^[ㄱ-ㅎ]+$/.test(q), shown = 0;
+    rows.forEach(function (r) {
+      var t = r.textContent.toLowerCase();
+      var hit = !q || t.indexOf(q) >= 0 || (qc && cho(t).indexOf(q) >= 0);
+      r.hidden = !hit; if (hit) shown++;
+    });
+    none.hidden = !q || shown > 0;
+  });
+  box.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && box.value.trim()) {
+      ev.preventDefault();
+      var h = box.getAttribute("data-href") || "/search";
+      location.href = h + (h.indexOf("?") >= 0 ? "&" : "?") + "q=" + encodeURIComponent(box.value.trim());
+    } else if (ev.key === "Escape") { box.value = ""; box.dispatchEvent(new Event("input")); }
+  });
+})();

@@ -102,11 +102,10 @@ impl PageProvider for DocsPage {
         let now = unix_now();
 
         let new_href = if folder.is_empty() { "/a/doc-new".to_string() } else { format!("/a/doc-new?folder={}", url_encode(folder)) };
-        let mut blocks = vec![Block::Actions(vec![
-            ("새 문서".into(), new_href),
-            ("명령어 모아보기".into(), "/p/commands".into()),
-            ("문서 검색".into(), "/search?kind=doc".into()),
-        ])];
+        let mut blocks = vec![
+            Block::Actions(vec![("새 문서".into(), new_href), ("문서 검색".into(), "/search?kind=doc".into())]),
+            docs_tabs(false),
+        ];
 
         let folders = q.folders("doc")?;
         if !folders.is_empty() {
@@ -279,15 +278,20 @@ impl PageProvider for CommandPage {
     }
 }
 
+/// 기술 문서 화면 위의 보기 전환 탭: 문서 | 명령어
+fn docs_tabs(commands: bool) -> Block {
+    Block::Chips(vec![("문서".into(), "/p/docs".into(), !commands), ("명령어".into(), "/p/commands".into(), commands)])
+}
+
 struct CommandsPage;
 
 impl PageProvider for CommandsPage {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
         let tag = params.get("tag").map(String::as_str).unwrap_or("");
-        let mut blocks = vec![Block::Text(
-            "문서 안의 코드 블록을 모았습니다. 통합 검색의 '명령어' 탭에서 검색할 수 있습니다.".into(),
-        )];
-        blocks.push(Block::Actions(vec![("명령어 검색".into(), "/search?kind=command".into())]));
+        let mut blocks = vec![
+            Block::Actions(vec![("새 문서".into(), "/a/doc-new".into()), ("명령어 검색".into(), "/search?kind=command".into())]),
+            docs_tabs(true),
+        ];
         let tags = q.tags("command")?;
         if !tags.is_empty() {
             let mut chips = vec![("전체".to_string(), "/p/commands".to_string(), tag.is_empty())];
@@ -333,7 +337,7 @@ impl PageProvider for CommandsPage {
             }]));
             blocks.push(Block::Markdown(parts.join("\n")));
         }
-        Ok(PageView { title: "명령어 모아보기".into(), blocks })
+        Ok(PageView { title: "기술 문서".into(), blocks })
     }
 }
 

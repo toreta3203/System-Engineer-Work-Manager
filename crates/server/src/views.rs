@@ -64,6 +64,11 @@ fn is_active(current: &str, path: &str) -> bool {
 }
 
 pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
+    layout_head(app, current, title, None, None, body)
+}
+
+/// 페이지 머리: 왼쪽 제목(+ 회색 개수), 오른쪽 주요 동작 버튼.
+pub fn layout_head(app: &App, current: &str, title: &str, count: Option<usize>, actions: Option<Markup>, body: Markup) -> String {
     let nav = nav_items(app);
     let settings_active = is_active(current, "/settings");
     html! {
@@ -120,7 +125,10 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                     div.work {
                         div.workbody {
                             main {
-                                h1.pagetitle { (title) }
+                                div.pagehead {
+                                    h1.pagetitle { (title) @if let Some(n) = count { span.pcount { (n) } } }
+                                    @if let Some(a) = &actions { div.pageacts { (a) } }
+                                }
                                 (body)
                             }
                         }
@@ -349,7 +357,7 @@ fn block(b: &Block) -> Markup {
         Block::Chips(chips) => match chip_kind(chips) {
             ChipKind::Tabs => utabs(chips),
             ChipKind::Segment => segment(chips),
-            ChipKind::Filter => filter_bar(&[FilterPart::Filter(filter_label(None, chips), chips)]),
+            ChipKind::Filter => filter_bar(&[FilterPart::Filter(filter_label(None, chips), chips)], None),
         },
         Block::Markdown(md) => html! { div.md data-sections { (PreEscaped(markdown::render(md))) } },
         Block::Actions(list) => html! {
@@ -410,16 +418,85 @@ enum FilterPart<'a> {
     Segment(&'a Chips),
 }
 
-/// 플러그인 블록을 그린다. 이어진 '제목 + 좁히기 칩'과 보기 전환은 한 줄 툴바로 묶는다.
+struct PageHead {
+    blocks: Vec<Block>,
+    count: Option<usize>,
+    actions: Option<Markup>,
+    /// 툴바 검색 칸이 Enter 로 넘어갈 통합 검색 주소 (있으면 툴바에 검색 칸을 둔다)
+    search: Option<String>,
+    /// 지운 목록 제목이 있던 자리 (툴바는 이 앞에 둔다)
+    list_at: Option<usize>,
+}
+
+fn is_primary_action(label: &str) -> bool {
+    label.starts_with("새 ") || label.ends_with(" 추가")
+}
+
+/// 목록 화면 공통 머리: 첫 동작 줄은 머리 오른쪽(주요 동작 하나)으로, '검색' 동작은 툴바 검색 칸으로,
+/// 'XX N개' 목록 제목이 하나뿐이면 지우고 개수를 제목 옆에.
+fn page_head(title: &str, blocks: &[Block]) -> PageHead {
+    let mut rest: Vec<Block> = blocks.to_vec();
+    let mut actions = None;
+    let mut search = None;
+    if let Some(Block::Actions(list)) = rest.first() {
+        let list = list.clone();
+        rest.remove(0);
+        let mut primary = Vec::new();
+        let mut other = Vec::new();
+        for (l, h) in list {
+            if l.contains("검색") {
+                search = Some(h);
+            } else if is_primary_action(&l) {
+                primary.push((l, h));
+            } else {
+                other.push((l, h));
+            }
+        }
+        if !primary.is_empty() || !other.is_empty() {
+            actions = Some(html! {
+                @for (l, h) in &other { a.btn.plain href=(h) { (l) } }
+                @for (l, h) in &primary {
+                    a.btn.primary href=(h) { svg.ico viewBox="0 0 16 16" aria-hidden="true" { path d="M8 3.5v9M3.5 8h9" {} } (l) }
+                }
+            });
+        }
+    }
+    let count_of = |b: &Block| match b {
+        // 제목과 같은 것을 세는 목록 제목만 ('문서 3개' ↔ '기술 문서', '장비 3개' ↔ '장비')
+        Block::Heading(t) => t
+            .strip_suffix('개')
+            .and_then(|x| x.rsplit_once(' '))
+            .filter(|(what, _)| title.ends_with(what))
+            .and_then(|(_, n)| n.parse::<usize>().ok()),
+        _ => None,
+    };
+    let counted: Vec<usize> = rest.iter().enumerate().filter(|(_, b)| count_of(b).is_some()).map(|(i, _)| i).collect();
+    let mut count = None;
+    let mut list_at = None;
+    if counted.len() == 1 {
+        count = count_of(&rest[counted[0]]);
+        rest.remove(counted[0]);
+        list_at = Some(counted[0]);
+    }
+    PageHead { blocks: rest, count, actions, search, list_at }
+}
+
 fn render_blocks(blocks: &[Block]) -> Markup {
+    render_blocks_with(blocks, None, None)
+}
+
+/// 플러그인 블록을 그린다. 이어진 '제목 + 좁히기 칩'과 보기 전환은 한 줄 툴바로 묶는다.
+/// `search` 가 있으면 툴바 맨 앞에 이 화면 범위의 검색 칸을 둔다.
+fn render_blocks_with(blocks: &[Block], search: Option<&str>, list_at: Option<usize>) -> Markup {
     let mut out: Vec<Markup> = Vec::new();
     let mut run: Vec<FilterPart> = Vec::new();
-    let flush = |run: &mut Vec<FilterPart>, out: &mut Vec<Markup>| {
-        if run.is_empty() {
+    let mut search = search.map(str::to_string);
+    let mut flush = |run: &mut Vec<FilterPart>, out: &mut Vec<Markup>, force: bool| {
+        if run.is_empty() && !(force && search.is_some()) {
             return;
         }
-        if run.iter().any(|p| matches!(p, FilterPart::Filter(..))) {
-            out.push(filter_bar(run));
+        if search.is_some() || run.iter().any(|p| matches!(p, FilterPart::Filter(..))) {
+            out.push(filter_bar(run, search.take().as_deref()));
         } else {
             for p in run.iter() {
                 if let FilterPart::Segment(c) = p {
@@ -439,14 +516,21 @@ fn render_blocks(blocks: &[Block]) -> Markup {
             }
             (Block::Chips(c), _) if chip_kind(c) == ChipKind::Filter => run.push(FilterPart::Filter(filter_label(None, c), c)),
             (Block::Chips(c), _) if chip_kind(c) == ChipKind::Segment => run.push(FilterPart::Segment(c)),
+            // 화면 전환 탭은 툴바보다 위에 그대로 둔다
+            (b @ Block::Chips(_), _) => {
+                flush(&mut run, &mut out, false);
+                out.push(block(b));
+            }
             (b, _) => {
-                flush(&mut run, &mut out);
+                // 목록이 시작되기 전에 검색 칸이 아직 없으면 툴바를 만든다
+                let listy = list_at == Some(i) || matches!(b, Block::Items(_) | Block::Calendar(_) | Block::Checklist(_) | Block::Heading(_));
+                flush(&mut run, &mut out, listy);
                 out.push(block(b));
             }
         }
         i += 1;
     }
-    flush(&mut run, &mut out);
+    flush(&mut run, &mut out, true);
     html! { @for m in &out { (m) } }
 }
 
@@ -484,10 +568,10 @@ fn segment(chips: &Chips) -> Markup {
 }
 
 /// 좁히기 칩이 이만큼을 넘으면 검색되는 드롭다운으로 바꾼다 ('전체' 제외).
-const FILTER_CHIP_MAX: usize = 7;
+const FILTER_CHIP_MAX: usize = 0;
 
 /// 고객사·분류 등 좁히기 + 보기 전환을 한 줄로.
-fn filter_bar(parts: &[FilterPart]) -> Markup {
+fn filter_bar(parts: &[FilterPart], search: Option<&str>) -> Markup {
     let filters: Vec<(&String, &Chips)> = parts
         .iter()
         .filter_map(|p| if let FilterPart::Filter(l, c) = p { Some((l, *c)) } else { None })
@@ -510,6 +594,12 @@ fn filter_bar(parts: &[FilterPart]) -> Markup {
     html! {
         div.ftoolbar {
             div.fleft {
+                @if let Some(href) = search {
+                    label.tsearch {
+                        svg.ico viewBox="0 0 24 24" aria-hidden="true" { path d=(ICON_SEARCH) {} }
+                        input type="search" placeholder="제목·내용 검색" autocomplete="off" data-href=(href) aria-label="이 목록에서 검색";
+                    }
+                }
                 @for (label, chips) in &filters {
                     @if chips.len() - 1 > FILTER_CHIP_MAX { (filter_drop(label, chips)) } @else { (filter_chips(label, chips)) }
                 }
@@ -915,8 +1005,9 @@ pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<P
         });
     match view {
         Ok(v) => {
-            let body = render_blocks(&v.blocks);
-            layout(app, &current, &v.title, body)
+            let h = page_head(&v.title, &v.blocks);
+            let body = render_blocks_with(&h.blocks, h.search.as_deref(), h.list_at);
+            layout_head(app, &current, &v.title, h.count, h.actions, body)
         }
         Err(e) => layout(app, &current, "오류", html! { p.error { (e) } }),
     }
