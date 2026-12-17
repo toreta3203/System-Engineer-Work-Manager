@@ -750,11 +750,11 @@ fn add_form(q: &dyn Query, values: &Params, back: &str) -> Form {
     Form {
         action: "/a/todo-add".into(),
         fields: vec![
-            FormField::new("text", "할 일", FieldKind::Text).value(v("text")).required().placeholder("예: KCB 정기점검 보고서 보내기"),
+            FormField::new("text", "할 일", FieldKind::Text).value(v("text")).required().placeholder("예시: KCB 정기점검 보고서 보내기"),
             FormField::new("due", "마감일", FieldKind::Date).value(v("due")),
             FormField::new("customer", "고객사", FieldKind::Suggest(customer_options(q)))
                 .value(v("customer"))
-                .help("선택하거나 직접 입력하십시오. #태그로 저장되어 검색에서 고객사로 찾을 수 있습니다."),
+                .placeholder("선택 또는 직접 입력"),
             FormField::new("back", "", FieldKind::Hidden).value(back),
         ],
         submit: "추가".into(),

@@ -26,8 +26,6 @@ pub struct Palette {
 
 pub struct Theme {
     pub id: &'static str,
-    pub name: &'static str,
-    pub desc: &'static str,
     pub light: Palette,
     pub dark: Palette,
     /// 보조 강조색 (경로·코드 이름 등) 밝게 / 어둡게
@@ -35,13 +33,11 @@ pub struct Theme {
 }
 
 pub const DEFAULT_THEME: &str = "graphite";
-pub const MODES: &[(&str, &str)] = &[("system", "기기 설정 따름"), ("light", "밝게"), ("dark", "어둡게")];
+pub const MODES: &[(&str, &str)] = &[("system", "시스템 설정 따름"), ("light", "라이트"), ("dark", "다크")];
 
 pub const THEMES: &[Theme] = &[
     Theme {
         id: "graphite",
-        name: "그래파이트",
-        desc: "기본 색상입니다. 차분한 회색 바탕에 푸른 포인트 하나만 씁니다.",
         light: Palette {
             bg: "#f5f5f7", panel: "#ffffff", text: "#1d1d1f", muted: "#6b6b72", line: "#dcdce0",
             accent: "#2d63d8", accent_soft: "#e5edfc", on_accent: "#ffffff",
@@ -56,114 +52,6 @@ pub const THEMES: &[Theme] = &[
         },
         accent2: ("#17804f", "#8fd3b6"),
     },
-    Theme {
-        id: "navy",
-        name: "네이비 · 코발트",
-        desc: "남색 사이드바에 코발트 포인트입니다.",
-        light: Palette {
-            bg: "#f6f7f9", panel: "#ffffff", text: "#0f172a", muted: "#5b6b80", line: "#e2e8f0",
-            accent: "#1d4ed8", accent_soft: "#dbeafe", on_accent: "#ffffff",
-            nav: "#172554", nav_text: "#cbd5e1", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
-            nav_on_bg: "rgba(96,165,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#0f172a",
-        },
-        dark: Palette {
-            bg: "#0b1120", panel: "#111827", text: "#e5e7eb", muted: "#94a3b8", line: "#1f2937",
-            accent: "#60a5fa", accent_soft: "#172b66", on_accent: "#0b1120",
-            nav: "#020617", nav_text: "#cbd5e1", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
-            nav_on_bg: "rgba(96,165,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#020617",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "slate",
-        name: "슬레이트 · 청록",
-        desc: "회색 바탕에 청록 포인트. 차분하고 눈이 편합니다.",
-        light: Palette {
-            bg: "#f4f6f7", panel: "#ffffff", text: "#0f1c22", muted: "#56656d", line: "#dce3e6",
-            accent: "#0f766e", accent_soft: "#d5f3ee", on_accent: "#ffffff",
-            nav: "#1f2a30", nav_text: "#c5d0d5", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
-            nav_on_bg: "rgba(45,212,191,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#11191d",
-        },
-        dark: Palette {
-            bg: "#0a1114", panel: "#10191d", text: "#e2e9eb", muted: "#93a3aa", line: "#1d2a30",
-            accent: "#2dd4bf", accent_soft: "#12403b", on_accent: "#06201d",
-            nav: "#060c0e", nav_text: "#c5d0d5", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(45,212,191,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c0e",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "sand",
-        name: "샌드 · 코퍼",
-        desc: "따뜻한 베이지 바탕에 구리색 포인트입니다.",
-        light: Palette {
-            bg: "#f6f3ee", panel: "#fffdf9", text: "#211a15", muted: "#6b5f55", line: "#e6dfd4",
-            accent: "#9a3f12", accent_soft: "#f6e3d5", on_accent: "#ffffff",
-            nav: "#2a211c", nav_text: "#d8cfc6", nav_brand: "#fff8f0", nav_hover: "rgba(255,255,255,.07)",
-            nav_on_bg: "rgba(234,160,110,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#1e1814",
-        },
-        dark: Palette {
-            bg: "#13100e", panel: "#1b1714", text: "#ede6de", muted: "#a99d92", line: "#2d2621",
-            accent: "#e8a074", accent_soft: "#4a2716", on_accent: "#1b0f08",
-            nav: "#0c0908", nav_text: "#d8cfc6", nav_brand: "#fff8f0", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(232,160,116,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#0c0908",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "forest",
-        name: "포레스트 그린",
-        desc: "짙은 녹색 사이드바와 녹색 포인트입니다.",
-        light: Palette {
-            bg: "#f3f6f3", panel: "#ffffff", text: "#13211a", muted: "#586a60", line: "#dbe4dd",
-            accent: "#2b6a4a", accent_soft: "#d8eee0", on_accent: "#ffffff",
-            nav: "#15281e", nav_text: "#c4d4ca", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
-            nav_on_bg: "rgba(110,200,150,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#0f1a14",
-        },
-        dark: Palette {
-            bg: "#0b120e", panel: "#111a15", text: "#e1eae4", muted: "#93a69a", line: "#1e2b24",
-            accent: "#74c69d", accent_soft: "#1a3f2c", on_accent: "#06170e",
-            nav: "#060c09", nav_text: "#c4d4ca", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(116,198,157,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c09",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "indigo",
-        name: "인디고 · 바이올렛",
-        desc: "남보라 사이드바에 보라 포인트입니다.",
-        light: Palette {
-            bg: "#f5f5fa", panel: "#ffffff", text: "#18162e", muted: "#5f5c78", line: "#e2e1ee",
-            accent: "#5b3cc4", accent_soft: "#e9e4fb", on_accent: "#ffffff",
-            nav: "#1f1b4d", nav_text: "#cbc8ea", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.08)",
-            nav_on_bg: "rgba(167,139,250,.22)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#15132b",
-        },
-        dark: Palette {
-            bg: "#0d0c19", panel: "#141327", text: "#e6e5f3", muted: "#9d9ab8", line: "#25233e",
-            accent: "#a78bfa", accent_soft: "#34276b", on_accent: "#150d33",
-            nav: "#08071a", nav_text: "#cbc8ea", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(167,139,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#08071a",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "mono",
-        name: "모노톤 · 블루",
-        desc: "흰 사이드바의 흑백 화면에 파랑만 포인트로 씁니다.",
-        light: Palette {
-            bg: "#f6f6f6", panel: "#ffffff", text: "#141414", muted: "#626262", line: "#e2e2e2",
-            accent: "#1f5fd6", accent_soft: "#e3ecfd", on_accent: "#ffffff",
-            nav: "#ffffff", nav_text: "#444444", nav_brand: "#111111", nav_hover: "rgba(0,0,0,.05)",
-            nav_on_bg: "#e8effd", nav_on_text: "#1a52bb", nav_edge: "#e2e2e2", code_bg: "#1a1a1a",
-        },
-        dark: Palette {
-            bg: "#0f0f10", panel: "#18181a", text: "#ececec", muted: "#9c9c9c", line: "#2a2a2d",
-            accent: "#7ea6ff", accent_soft: "#1d2a48", on_accent: "#0b1630",
-            nav: "#141416", nav_text: "#c4c4c4", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(126,166,255,.16)", nav_on_text: "#ffffff", nav_edge: "#2a2a2d", code_bg: "#0b0b0c",
-        },
-        accent2: ("#15803d", "#4ade80"),
-    },
 ];
 
 /// 어두운 화면 공통 값 (알림·경고·형광펜 등)
@@ -171,8 +59,6 @@ const DARK_COMMON: &str = "color-scheme: dark; --warn: #fbbf24; --warn-soft: #42
 --ok-bg: #052e16; --ok-line: #166534; --ok-fg: #86efac; --bad-bg: #450a0a; --bad-line: #7f1d1d; --shadow: 0 0 0 1px rgba(255,255,255,.04), 0 1px 2px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.22); --scrim: rgba(0,0,0,.5);";
 
 pub fn find(id: &str) -> Option<&'static Theme> {
-    // 이전 'IDE 다크' 는 그래파이트로 바뀌었다
-    let id = if id == "ide" { "graphite" } else { id };
     THEMES.iter().find(|t| t.id == id)
 }
 
@@ -228,25 +114,26 @@ impl ThemeStore {
         let val = |k: &str| {
             text.lines().find_map(|l| l.split_once('=').filter(|(a, _)| a.trim() == k).map(|(_, v)| v.trim().to_string()))
         };
-        let theme = val("theme").and_then(|t| find(&t)).map(|t| t.id).unwrap_or(DEFAULT_THEME).to_string();
+        // 색상 테마는 하나뿐이다. 예전에 저장한 테마 값(navy, forest …)은 무시한다.
+        let theme = DEFAULT_THEME.to_string();
         let mode = val("mode").filter(|m| MODES.iter().any(|(id, _)| id == m)).unwrap_or_else(|| "system".to_string());
         Choice { theme, mode }
     }
 
-    pub fn set(&self, theme: &str, mode: &str) -> Result<Choice, String> {
-        let t = find(theme.trim()).ok_or("알 수 없는 색상 테마입니다.")?;
+    /// 화면 모드(system/light/dark)만 저장한다.
+    pub fn set_mode(&self, mode: &str) -> Result<Choice, String> {
         let mode = mode.trim();
         if !MODES.iter().any(|(id, _)| *id == mode) {
-            return Err("알 수 없는 화면 밝기 설정입니다.".into());
+            return Err("알 수 없는 화면 모드입니다.".into());
         }
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("폴더를 만들지 못하였습니다: {e}"))?;
         }
         let tmp = self.path.with_extension("conf.tmp");
-        std::fs::write(&tmp, format!("theme={}\nmode={}\n", t.id, mode))
+        std::fs::write(&tmp, format!("theme={DEFAULT_THEME}\nmode={mode}\n"))
             .and_then(|_| std::fs::rename(&tmp, &self.path))
             .map_err(|e| format!("저장하지 못하였습니다: {e}"))?;
-        Ok(Choice { theme: t.id.to_string(), mode: mode.to_string() })
+        Ok(Choice { theme: DEFAULT_THEME.to_string(), mode: mode.to_string() })
     }
 }
 
@@ -313,15 +200,17 @@ mod tests {
     }
 
     #[test]
-    fn store_round_trip_and_rejects_unknown() {
+    fn store_keeps_mode_and_ignores_old_theme() {
         let dir = std::env::temp_dir().join(format!("ewm-theme-{}", std::process::id()));
         let st = ThemeStore::new(&dir);
         assert_eq!(st.get(), Choice { theme: "graphite".into(), mode: "system".into() });
-        st.set("forest", "dark").unwrap();
-        assert_eq!(st.get(), Choice { theme: "forest".into(), mode: "dark".into() });
-        assert!(st.set("neon", "dark").is_err());
-        assert!(st.set("forest", "sepia").is_err());
-        assert_eq!(st.get().theme, "forest");
+        st.set_mode("dark").unwrap();
+        assert_eq!(st.get(), Choice { theme: "graphite".into(), mode: "dark".into() });
+        assert!(st.set_mode("sepia").is_err());
+        assert_eq!(st.get().mode, "dark");
+        // 예전 설정 파일(다른 테마)은 그래파이트로
+        std::fs::write(dir.join("theme.conf"), "theme=forest\nmode=light\n").unwrap();
+        assert_eq!(st.get(), Choice { theme: "graphite".into(), mode: "light".into() });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

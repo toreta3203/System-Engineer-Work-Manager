@@ -124,7 +124,7 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                                 (body)
                             }
                         }
-                        (status_bar(app, th.name))
+                        (status_bar(app))
                     }
                 }
                 nav.tabs {
@@ -153,7 +153,7 @@ fn nav_count(app: &App, path: &str) -> Option<usize> {
 }
 
 /// IDE 배치 하단 상태 표시줄
-fn status_bar(app: &App, theme_name: &str) -> Markup {
+fn status_bar(app: &App) -> Markup {
     let st = app.indexer.status();
     let now = unix_now();
     let ok = st.sources.iter().all(|s| s.available);
@@ -167,7 +167,6 @@ fn status_bar(app: &App, theme_name: &str) -> Markup {
                 span.sb { "캘린더 " @match (c.error.is_some(), c.last_ok) { (true, _) => "오류", (false, Some(t)) => (relative_time(t, now)), _ => "연결 전" } }
             }
             span.sb { "AI " @if app.ai.key().is_some() { "연결됨" } @else { "미설정" } }
-            span.sb.right { (theme_name) }
         }
     }
 }
@@ -258,13 +257,29 @@ fn item_inner(it: &Item) -> Markup {
     }
 }
 
-fn card(c: &Card) -> Markup {
+/// 대시보드 카드의 자리. 통계(숫자 하나)는 위 '통계 줄'에, 나머지는 12열 그리드에.
+#[derive(Clone, Copy, PartialEq)]
+enum Span {
+    Stat,
+    Half,
+    Full,
+}
+
+fn span_of(c: &Card) -> Span {
+    match &c.content {
+        CardContent::Stat { .. } | CardContent::Text(_) => Span::Stat,
+        CardContent::Timeline(_) => Span::Full,
+        _ if c.href.as_deref() == Some("/p/t-schedule") => Span::Full,
+        _ => Span::Half,
+    }
+}
+
+/// 목록형 카드에서 보여 줄 최대 항목 수. 같은 줄 카드의 높이를 맞춘다.
+const CARD_LIST_MAX: usize = 5;
+
+fn card(c: &Card, span: &str) -> Markup {
     let tone = c.tone.clone().unwrap_or_default();
-    // 목록이 2개 이상이면 2칸, 나머지는 1칸. 칸 폭은 모두 같다.
-    let wide = matches!(&c.content, CardContent::List(l) if l.len() >= 2) || matches!(&c.content, CardContent::Checklist(_));
-    // 일정은 한 줄 전체 폭 (빈 일정 카드도 같은 자리를 지키도록 '다음 주'·'작업 일정' 카드 포함)
-    let full = matches!(&c.content, CardContent::Timeline(_)) || c.href.as_deref() == Some("/p/t-schedule");
-    let collapsible = matches!(&c.content, CardContent::List(_) | CardContent::Timeline(_) | CardContent::Checklist(_)) || full;
+    let collapsible = matches!(&c.content, CardContent::List(_) | CardContent::Timeline(_) | CardContent::Checklist(_));
     let inner = html! {
         div.card-head {
             h2.card-title { (c.title) }
@@ -274,21 +289,50 @@ fn card(c: &Card) -> Markup {
         }
         @match &c.content {
             CardContent::Stat { value, label } => div.stat { strong { (value) } span { (label) } },
-            CardContent::List(list) => (items(list)),
+            CardContent::List(list) if list.is_empty() => p.card-empty { "표시할 항목이 없습니다." },
+            CardContent::List(list) => (items(&list[..list.len().min(CARD_LIST_MAX)])),
             CardContent::Text(t) => p.muted { (t) },
             CardContent::Timeline(list) => (timeline(list)),
             CardContent::Checklist(cl) => (checklist(cl)),
         }
     };
     html! {
-        section class=(format!("card tone-{tone}{}{}", if wide && !full { " wide" } else { "" }, if full { " full" } else { "" })) data-card=(card_key(&c.title)) {
+        section class=(format!("card tone-{tone} {span}")) data-card=(card_key(&c.title)) {
             @if let (Some(h), CardContent::Stat { .. }) = (&c.href, &c.content) {
                 a.cardlink href=(h) { (inner) }
             } @else {
                 (inner)
-                @if let Some(h) = &c.href { a.more href=(h) { "더 보기 →" } }
+                @if let Some(h) = &c.href { a.more href=(h) { "더 보기" } }
             }
         }
+    }
+}
+
+/// 대시보드 카드 배치: 통계 줄 + 12열 그리드(반 폭 카드는 둘씩 짝, 짝이 없으면 한 줄 전체).
+fn dashboard_cards(cards: &[Card]) -> Markup {
+    let stats: Vec<&Card> = cards.iter().filter(|c| span_of(c) == Span::Stat).collect();
+    let main: Vec<&Card> = cards.iter().filter(|c| span_of(c) != Span::Stat).collect();
+    let mut classes = vec!["s12"; main.len()];
+    let mut i = 0;
+    while i < main.len() {
+        if span_of(main[i]) == Span::Full {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < main.len() && span_of(main[i]) == Span::Half {
+            i += 1;
+        }
+        let n = i - start;
+        for (k, slot) in classes[start..i].iter_mut().enumerate() {
+            *slot = if n % 2 == 1 && k == n - 1 { "s12" } else { "s6" };
+        }
+    }
+    html! {
+        @if !stats.is_empty() {
+            div.statrow { @for c in &stats { (card(c, "sm")) } }
+        }
+        div.grid.dash { @for (c, cls) in main.iter().zip(classes) { (card(c, cls)) } }
     }
 }
 
@@ -302,8 +346,10 @@ fn block(b: &Block) -> Markup {
         Block::Heading(t) => html! { h2.section { (t) } },
         Block::Text(t) => html! { p.muted { (t) } },
         Block::Items(list) => items(list),
-        Block::Chips(chips) => html! {
-            div.chips { @for (name, href, on) in chips { a.chip.on[*on] href=(href) { (name) } } }
+        Block::Chips(chips) => match chip_kind(chips) {
+            ChipKind::Tabs => utabs(chips),
+            ChipKind::Segment => segment(chips),
+            ChipKind::Filter => filter_bar(&[FilterPart::Filter(filter_label(None, chips), chips)]),
         },
         Block::Markdown(md) => html! { div.md data-sections { (PreEscaped(markdown::render(md))) } },
         Block::Actions(list) => html! {
@@ -316,6 +362,215 @@ fn block(b: &Block) -> Markup {
         Block::Form(f) => form(f),
         Block::Calendar(c) => calendar(c),
         Block::Checklist(c) => checklist(c),
+    }
+}
+
+/// 화면 안 칩 묶음의 쓰임새. 플러그인은 `Block::Chips` 하나만 주므로 모양으로 가린다.
+#[derive(PartialEq, Clone, Copy)]
+enum ChipKind {
+    /// 첫 칸이 '전체'인 좁히기 (고객사, 분류, 폴더, 태그 …)
+    Filter,
+    /// 화면 전환 (OneDrive 정리 탭, 할 일/완료 기록 …): 밑줄 탭
+    Tabs,
+    /// 2~3개짜리 보기 전환 (월간/목록, 정렬): 세그먼트 컨트롤
+    Segment,
+}
+
+type Chips = [(String, String, bool)];
+
+fn chip_kind(chips: &Chips) -> ChipKind {
+    let path = |h: &str| h.split('?').next().unwrap_or("").to_string();
+    if chips.first().map(|c| c.0.as_str()) == Some("전체") {
+        ChipKind::Filter
+    } else if chips.len() >= 4 || chips.iter().any(|c| path(&c.1) != path(&chips[0].1)) {
+        ChipKind::Tabs
+    } else {
+        ChipKind::Segment
+    }
+}
+
+/// "KCB 12" → ("KCB", Some(12))
+fn split_count(label: &str) -> (&str, Option<usize>) {
+    match label.rsplit_once(' ') {
+        Some((name, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => (name, n.parse().ok()),
+        _ => (label, None),
+    }
+}
+
+fn filter_label(heading: Option<&str>, chips: &Chips) -> String {
+    match heading {
+        Some(h) => h.to_string(),
+        None if chips.iter().any(|c| c.0.starts_with('#')) => "태그".into(),
+        None => "필터".into(),
+    }
+}
+
+enum FilterPart<'a> {
+    Filter(String, &'a Chips),
+    Segment(&'a Chips),
+}
+
+/// 플러그인 블록을 그린다. 이어진 '제목 + 좁히기 칩'과 보기 전환은 한 줄 툴바로 묶는다.
+fn render_blocks(blocks: &[Block]) -> Markup {
+    let mut out: Vec<Markup> = Vec::new();
+    let mut run: Vec<FilterPart> = Vec::new();
+    let flush = |run: &mut Vec<FilterPart>, out: &mut Vec<Markup>| {
+        if run.is_empty() {
+            return;
+        }
+        if run.iter().any(|p| matches!(p, FilterPart::Filter(..))) {
+            out.push(filter_bar(run));
+        } else {
+            for p in run.iter() {
+                if let FilterPart::Segment(c) = p {
+                    out.push(segment(c));
+                }
+            }
+        }
+        run.clear();
+    };
+    let mut i = 0;
+    while i < blocks.len() {
+        match (&blocks[i], blocks.get(i + 1)) {
+            (Block::Heading(h), Some(Block::Chips(c))) if chip_kind(c) == ChipKind::Filter => {
+                run.push(FilterPart::Filter(filter_label(Some(h), c), c));
+                i += 2;
+                continue;
+            }
+            (Block::Chips(c), _) if chip_kind(c) == ChipKind::Filter => run.push(FilterPart::Filter(filter_label(None, c), c)),
+            (Block::Chips(c), _) if chip_kind(c) == ChipKind::Segment => run.push(FilterPart::Segment(c)),
+            (b, _) => {
+                flush(&mut run, &mut out);
+                out.push(block(b));
+            }
+        }
+        i += 1;
+    }
+    flush(&mut run, &mut out);
+    html! { @for m in &out { (m) } }
+}
+
+const ICON_CHEVRON: &str = "M4 6l4 4 4-4";
+
+/// 밑줄 탭 (화면 전환). 선택 표시줄은 app.js 가 부드럽게 옮긴다.
+fn utabs(chips: &Chips) -> Markup {
+    html! {
+        div.utabs-wrap {
+            nav.utabs role="tablist" {
+                @for (label, href, on) in chips {
+                    @let (name, n) = split_count(label);
+                    a.utab.on[*on] href=(href) role="tab" aria-selected=(if *on { "true" } else { "false" }) {
+                        (name) @if let Some(n) = n { span.cnt { (n) } }
+                    }
+                }
+                span.uind aria-hidden="true" {}
+            }
+        }
+    }
+}
+
+/// iOS 세그먼트 컨트롤 (2~3개 보기 전환)
+fn segment(chips: &Chips) -> Markup {
+    html! {
+        div.segctl role="group" {
+            @for (label, href, on) in chips {
+                @let (name, n) = split_count(label);
+                a.seg.on[*on] href=(href) aria-current=[on.then_some("true")] {
+                    (name) @if let Some(n) = n { span.cnt { (n) } }
+                }
+            }
+        }
+    }
+}
+
+/// 좁히기 칩이 이만큼을 넘으면 검색되는 드롭다운으로 바꾼다 ('전체' 제외).
+const FILTER_CHIP_MAX: usize = 7;
+
+/// 고객사·분류 등 좁히기 + 보기 전환을 한 줄로.
+fn filter_bar(parts: &[FilterPart]) -> Markup {
+    let filters: Vec<(&String, &Chips)> = parts
+        .iter()
+        .filter_map(|p| if let FilterPart::Filter(l, c) = p { Some((l, *c)) } else { None })
+        .collect();
+    let segs: Vec<&Chips> = parts.iter().filter_map(|p| if let FilterPart::Segment(c) = p { Some(*c) } else { None }).collect();
+    let active = filters.iter().any(|(_, c)| c.iter().skip(1).any(|x| x.2));
+    // 초기화: 경로 + 보기 전환(view·sort·show)만 남긴다
+    let reset = active.then(|| {
+        let first = &filters[0].1[0].1;
+        let path = first.split('?').next().unwrap_or("/").to_string();
+        let keep: Vec<&str> = segs
+            .iter()
+            .flat_map(|c| c.iter().filter(|x| x.2))
+            .filter_map(|x| x.1.split_once('?').map(|(_, q)| q))
+            .flat_map(|q| q.split('&'))
+            .filter(|kv| ["view=", "sort=", "show="].iter().any(|k| kv.starts_with(k)))
+            .collect();
+        if keep.is_empty() { path } else { format!("{path}?{}", keep.join("&")) }
+    });
+    html! {
+        div.ftoolbar {
+            div.fleft {
+                @for (label, chips) in &filters {
+                    @if chips.len() - 1 > FILTER_CHIP_MAX { (filter_drop(label, chips)) } @else { (filter_chips(label, chips)) }
+                }
+                @if let Some(r) = &reset { a.freset href=(r) { "필터 초기화" } }
+            }
+            @if !segs.is_empty() {
+                div.fright { @for c in &segs { (segment(c)) } }
+            }
+        }
+    }
+}
+
+fn filter_chips(label: &str, chips: &Chips) -> Markup {
+    html! {
+        div.fltgroup role="group" aria-label=(label) {
+            span.flabel { (label) }
+            div.fchips {
+                @for (l, href, on) in chips {
+                    @let (name, n) = split_count(l);
+                    a.fchip.on[*on] href=(href) aria-current=[on.then_some("true")] {
+                        (name) @if let Some(n) = n { span.cnt { (n) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn filter_drop(label: &str, chips: &Chips) -> Markup {
+    let all = &chips[0];
+    let selected = chips.iter().skip(1).find(|c| c.2);
+    let mut rest: Vec<&(String, String, bool)> = chips.iter().skip(1).collect();
+    rest.sort_by_key(|c| std::cmp::Reverse(split_count(&c.0).1.unwrap_or(0)));
+    let total: usize = rest.iter().filter_map(|c| split_count(&c.0).1).sum();
+    html! {
+        div.fdrop data-key=(label) {
+            details {
+                summary.fbtn.on[selected.is_some()] aria-haspopup="listbox" {
+                    span.fk { (label) }
+                    span.fv { (selected.map(|c| split_count(&c.0).0).unwrap_or("전체")) }
+                    svg.fchev viewBox="0 0 16 16" aria-hidden="true" { path d=(ICON_CHEVRON) {} }
+                }
+                div.fpop {
+                    div.fpop-head {
+                        span.fpop-title { (label) " 선택" }
+                    }
+                    input.fsearch type="search" placeholder=(format!("{label} 검색 (초성 가능)")) autocomplete="off" aria-label=(format!("{label} 검색"));
+                    ul.flist role="listbox" {
+                        li { a.fopt.on[selected.is_none()] href=(all.1) data-name="" { span.fname { "전체" } span.cnt { (total) } } }
+                        @for (l, href, on) in &rest {
+                            @let (name, n) = split_count(l);
+                            li { a.fopt.on[*on] href=(href) data-name=(name) { span.fname { (name) } @if let Some(n) = n { span.cnt { (n) } } } }
+                        }
+                    }
+                    p.fnone hidden { "일치하는 항목이 없습니다." }
+                }
+            }
+            @if selected.is_some() {
+                a.fclear href=(all.1) aria-label=(format!("{label} 선택 해제")) title="선택 해제" { "✕" }
+            }
+        }
     }
 }
 
@@ -368,8 +623,16 @@ fn form(f: &Form) -> Markup {
             groups.last_mut().unwrap().1.push(fd);
         }
     }
+    // 긴 양식(묶음·여러 줄 칸·입력 칸 6개 이상)만 저장 버튼 줄을 아래에 고정한다.
+    let visible: Vec<&FormField> = f.fields.iter().filter(|fd| !matches!(fd.kind, FieldKind::Hidden | FieldKind::Submit(_) | FieldKind::Group(_))).collect();
+    let long = groups.len() > 1
+        || !extra.is_empty()
+        || visible.len() >= 6
+        || visible.iter().any(|fd| matches!(fd.kind, FieldKind::TextArea(_) | FieldKind::Code(_)));
+    // 짧은 양식(칸 3개 이하, 체크 상자 없음)은 PC 에서 버튼까지 한 줄로
+    let inline = !long && f.cancel.is_none() && visible.len() <= 3 && visible.iter().all(|fd| fd.kind != FieldKind::Checkbox);
     html! {
-        form.form method="post" action=(f.action) accept-charset="utf-8" {
+        form.form.long[long].inline[inline] method="post" action=(f.action) accept-charset="utf-8" {
             @for (head, fields) in &groups {
                 @match head {
                     Some(g) => {
@@ -391,7 +654,7 @@ fn form(f: &Form) -> Markup {
                     None => { @for fd in fields { (form_field(fd)) } },
                 }
             }
-            div.actions.form-actions {
+            div.actions.form-actions.sticky[long] {
                 // Enter 키는 첫 버튼(기본 저장)으로 간다
                 button.btn.secondary[!extra.is_empty()] type="submit" { (f.submit) }
                 @for b in &extra {
@@ -497,7 +760,7 @@ fn highlight(s: &str) -> Markup {
 fn search_form(q: &str, kind: &str, autofocus: bool) -> Markup {
     html! {
         form.searchbar action="/search" method="get" role="search" {
-            input #q type="search" name="q" value=(q) placeholder="명령어, 문서, 태그 검색 (예: grub2, tag:rhel)"
+            input #q type="search" name="q" value=(q) placeholder="명령어, 문서, 태그를 입력하십시오 (예시: grub2, tag:rhel)"
                 autocomplete="off" autocapitalize="off" spellcheck="false" autofocus[autofocus];
             @if !kind.is_empty() { input type="hidden" name="kind" value=(kind); }
             button type="submit" { "검색" }
@@ -523,7 +786,7 @@ pub fn dashboard(app: &App) -> String {
     cards.push(index_card(app));
     let body = html! {
         (search_form("", "", false))
-        div.grid { @for c in &cards { (card(c)) } }
+        (dashboard_cards(&cards))
     };
     layout(app, "/", "대시보드", body)
 }
@@ -578,10 +841,13 @@ pub fn search_results(app: &App, p: &SearchParams) -> Markup {
     let total: usize = counts.iter().map(|c| c.2).sum();
     let qenc = url_encode(q);
     html! {
-        div.chips.tabs-kind {
-            a.chip.on[kind.is_none()] href=(format!("/search?q={qenc}")) data-kind="" { "전체 " (total) }
-            @for (k, label, n) in &counts {
-                a.chip.on[kind == Some(k.as_str())] href=(format!("/search?q={qenc}&kind={k}")) data-kind=(k) { (label) " " (n) }
+        div.utabs-wrap {
+            nav.utabs.tabs-kind role="tablist" {
+                a.utab.on[kind.is_none()] href=(format!("/search?q={qenc}")) data-kind="" { "전체" span.cnt { (total) } }
+                @for (k, label, n) in &counts {
+                    a.utab.on[kind == Some(k.as_str())] href=(format!("/search?q={qenc}&kind={k}")) data-kind=(k) { (label) span.cnt { (n) } }
+                }
+                span.uind aria-hidden="true" {}
             }
         }
         @if hits.is_empty() {
@@ -616,17 +882,20 @@ pub fn search_results(app: &App, p: &SearchParams) -> Markup {
 }
 
 fn search_help() -> Markup {
+    const TIPS: &[(&str, &str)] = &[
+        ("grub2 mkconfig", "입력한 단어를 모두 포함하는 항목을 검색합니다."),
+        ("\"link down\"", "큰따옴표로 묶은 구문과 정확히 일치하는 항목을 검색합니다."),
+        ("tag:rhel", "지정한 태그가 설정된 항목으로 검색 범위를 한정합니다."),
+        ("kind:command", "지정한 유형(doc, command)의 항목만 검색합니다."),
+        ("vendor:HPE", "문서 속성 값으로 검색 범위를 한정합니다. 고객사 등 다른 속성도 동일한 방식으로 지정할 수 있습니다."),
+    ];
     html! {
         div.help {
-            h2.section { "검색 방법" }
-            ul.tips {
-                li { code { "grub2 mkconfig" } " 두 단어가 모두 들어간 것" }
-                li { code { "\"link down\"" } " 따옴표로 묶으면 붙어 있는 구절" }
-                li { code { "tag:rhel" } " 태그로 좁히기" }
-                li { code { "kind:command" } " 명령어만 (doc, command)" }
-                li { code { "vendor:HPE" } " 문서 속성 값으로 좁히기 (고객사도 속성으로 넣으면 같은 방식)" }
-                li { "한 글자 또는 두 글자 검색어도 사용할 수 있습니다 (검색이 다소 느릴 수 있습니다)." }
+            h2.section { "검색 방법 안내" }
+            dl.tips {
+                @for (code, desc) in TIPS { dt { code { (code) } } dd { (desc) } }
             }
+            p.tips-note { "한 글자 또는 두 글자 검색어도 사용할 수 있습니다. 단, 검색 속도가 다소 저하될 수 있습니다." }
         }
     }
 }
@@ -646,7 +915,7 @@ pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<P
         });
     match view {
         Ok(v) => {
-            let body = html! { @for b in &v.blocks { (block(b)) } };
+            let body = render_blocks(&v.blocks);
             layout(app, &current, &v.title, body)
         }
         Err(e) => layout(app, &current, "오류", html! { p.error { (e) } }),
@@ -656,7 +925,7 @@ pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<P
 pub fn action_page(app: &App, view: Result<PageView, String>) -> String {
     match view {
         Ok(v) => {
-            let body = html! { @for b in &v.blocks { (block(b)) } };
+            let body = render_blocks(&v.blocks);
             layout(app, "", &v.title, body)
         }
         Err(e) => layout(app, "", "오류", html! { p.error { (e) } }),
@@ -826,38 +1095,18 @@ pub fn settings(
 fn theme_section(app: &App, msg: Option<&str>) -> Markup {
     let cur = app.theme.get();
     html! {
-        h2.section #theme { "화면 색상" }
-        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
-        form.theme-picker method="post" action="/settings/theme" data-saved-theme=(cur.theme) data-saved-mode=(cur.mode) {
-            div.theme-grid role="radiogroup" aria-label="색상 테마" {
-                @for t in crate::theme::THEMES {
-                    label.tcard {
-                        input type="radio" name="theme" value=(t.id) checked[t.id == cur.theme];
-                        @if t.id == cur.theme { span.saved { "사용 중" } }
-                        div.tprev data-theme=(t.id) data-mode=(cur.mode) aria-hidden="true" {
-                            div.tp-side { div.tp-brand {} div.tp-link.on {} div.tp-link {} div.tp-link {} }
-                            div.tp-main {
-                                div.tp-card { div.tp-title { "오늘 할 일" } div.tp-muted { "서버 점검 3건 · 회의 1건" } }
-                                div.tp-row { span.tp-btn { "저장" } span.tp-chip { "rhel" } }
-                            }
-                        }
-                        span.tname { (t.name) }
-                        span.tdesc { (t.desc) }
+        div.mode-line #theme {
+            span.mode-title { "화면 모드" }
+            form.mode-form method="post" action="/settings/theme" {
+                div.segctl.seg-radio role="radiogroup" aria-label="화면 모드" {
+                    @for (id, label) in crate::theme::MODES {
+                        label.seg.on[*id == cur.mode] { input type="radio" name="mode" value=(id) checked[*id == cur.mode]; (label) }
                     }
                 }
-            }
-            div.mode-row role="radiogroup" aria-label="화면 밝기" {
-                span.mlabel { "밝기" }
-                @for (id, label) in crate::theme::MODES {
-                    label { input type="radio" name="mode" value=(id) checked[*id == cur.mode]; span.chip { (label) } }
-                }
-            }
-            div.theme-actions {
-                button.btn type="submit" { "적용" }
-                button.btn.secondary type="button" data-theme-reset hidden { "되돌리기" }
-                span.state data-theme-state hidden { "미리 보는 중입니다. 적용을 누르면 PC·폰 모두 바뀝니다." }
+                noscript { button.btn.secondary type="submit" { "적용" } }
             }
         }
+        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
     }
 }
 

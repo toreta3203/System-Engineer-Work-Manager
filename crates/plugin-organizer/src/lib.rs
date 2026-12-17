@@ -904,7 +904,7 @@ fn review_form(svc: &Service, src: &str) -> Result<PageView, QueryError> {
         fields: vec![
             hidden("src", src),
             FormField::new("folder", "옮길 폴더", FieldKind::Suggest(svc.destination_folders(&rules)))
-                .placeholder("예: 02_기술문서/Linux")
+                .placeholder("예시: 02_기술문서/Linux")
                 .help("목록에서 선택하거나 분류 폴더 아래 경로를 입력하십시오. 없는 하위 폴더는 만들어집니다. 같은 이름이 있으면 _1 을 붙여 둘 다 보존합니다."),
             FormField::new(
                 "op",
@@ -988,7 +988,7 @@ fn rule_form(svc: &Service, kind: &str, p: &Params, error: Option<String>) -> Re
                 fields.push(
                     FormField::new("vendor", "벤더·제품 우선", FieldKind::Checkbox)
                         .value(vendor)
-                        .help("켜면 키워드 하나만 맞아도 다른 기술 분류보다 먼저 이 분류로 갑니다 (예: Dell, Sangfor HCI)."),
+                        .help("사용으로 설정하면 키워드가 하나만 일치하여도 다른 기술 분류보다 우선하여 이 분류로 지정합니다 (예시: Dell, Sangfor HCI)."),
                 );
             }
             if let Some(r) = existing {
@@ -1000,12 +1000,12 @@ fn rule_form(svc: &Service, kind: &str, p: &Params, error: Option<String>) -> Re
             fields.push(
                 FormField::new("weak", "약한 키워드", FieldKind::TextArea(4))
                     .value(get("weak").unwrap_or_else(|| layout.tech_weak_keywords.join("\n")))
-                    .help("여러 분야에 나오는 일반 용어. 점수를 낮게 부여하여 제품명 키워드가 우선하도록 합니다 (예: NIC)."),
+                    .help("여러 분야에 나오는 일반 용어. 점수를 낮게 부여하여 제품명 키워드가 우선하도록 합니다 (예시: NIC)."),
             );
             fields.push(
                 FormField::new("ignored", "제외 키워드", FieldKind::TextArea(4))
                     .value(get("ignored").unwrap_or_else(|| layout.tech_ignored_keywords.join("\n")))
-                    .help("기술 분류에서 세지 않는 키워드 (예: SUM 은 summary 같은 단어와 헷갈림)."),
+                    .help("기술 분류 점수 계산에서 제외할 키워드입니다 (예시: SUM은 summary 등의 단어와 혼동될 수 있음)."),
             );
             fields.push(
                 FormField::new("margin", "점수 차이", FieldKind::Text)

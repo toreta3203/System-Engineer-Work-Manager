@@ -262,6 +262,7 @@
       .then(function (html) {
         if (my !== seq) return; // 늦게 온 응답은 버린다
         results.innerHTML = html;
+        if (window.ewmTabs) window.ewmTabs(results);
         var url = "/search" + (params.toString() ? "?" + params.toString() : "");
         if (pushUrl) history.pushState(null, "", url); else history.replaceState(null, "", url);
         document.title = (q ? q + " - 검색" : "통합 검색") + " · 업무 관리";
@@ -290,34 +291,23 @@
   window.addEventListener("popstate", function () { location.reload(); });
 })();
 
-// 화면 색상: 고르면 바로 미리 보이고, '적용'을 눌러야 저장된다
+// 화면 모드: 누르면 바로 바뀌고 저장된다 (PC·폰 공통)
 (function () {
-  var form = document.querySelector("form.theme-picker");
+  var form = document.querySelector("form.mode-form");
   if (!form) return;
   var root = document.documentElement;
-  var reset = form.querySelector("[data-theme-reset]");
-  var state = form.querySelector("[data-theme-state]");
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var timer;
-  function val(name) { var r = form.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ""; }
-  function apply(theme, mode) {
+  form.addEventListener("change", function (ev) {
+    var mode = ev.target.value;
     if (!calm) { root.classList.add("theme-anim"); clearTimeout(timer); timer = setTimeout(function () { root.classList.remove("theme-anim"); }, 420); }
-    root.setAttribute("data-theme", theme);
     root.setAttribute("data-mode", mode);
-    form.querySelectorAll(".tprev").forEach(function (p) { p.setAttribute("data-mode", mode); });
-    var nav = getComputedStyle(root).getPropertyValue("--bg").trim();
-    document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { if (nav) m.setAttribute("content", nav); });
-    var changed = theme !== form.dataset.savedTheme || mode !== form.dataset.savedMode;
-    if (reset) reset.hidden = !changed;
-    if (state) state.hidden = !changed;
-  }
-  form.addEventListener("change", function () { apply(val("theme"), val("mode")); });
-  if (reset) reset.addEventListener("click", function () {
-    var t = form.querySelector('input[name="theme"][value="' + form.dataset.savedTheme + '"]');
-    var m = form.querySelector('input[name="mode"][value="' + form.dataset.savedMode + '"]');
-    if (t) t.checked = true;
-    if (m) m.checked = true;
-    apply(form.dataset.savedTheme, form.dataset.savedMode);
+    form.querySelectorAll(".seg").forEach(function (l) { l.classList.toggle("on", l.querySelector("input").checked); });
+    var bg = getComputedStyle(root).getPropertyValue("--bg").trim();
+    document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { if (bg) m.setAttribute("content", bg); });
+    fetch(form.action, { method: "POST", headers: { "X-Partial": "1", "Content-Type": "application/x-www-form-urlencoded" }, body: "mode=" + encodeURIComponent(mode) })
+      .then(function (r) { if (!r.ok) form.submit(); })
+      .catch(function () {});
   });
 })();
 
@@ -479,4 +469,154 @@
   input.addEventListener("input", update);
   list.addEventListener("click", function (ev) { var li = ev.target.closest(".cmdk-item"); if (li) go(+li.dataset.i); });
   root.addEventListener("mousedown", function (ev) { if (ev.target === root) close(); });
+})();
+
+// 밑줄 탭: 선택 표시줄을 이전 탭 자리에서 새 탭으로 부드럽게 옮기고, 넘치면 양끝을 흐리게
+(function () {
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function key(nav) { return "ewm-uind:" + Array.prototype.map.call(nav.querySelectorAll(".utab"), function (a) { return a.firstChild ? a.firstChild.textContent.trim() : ""; }).join("|"); }
+  function fades(nav) {
+    var w = nav.parentElement;
+    w.classList.toggle("fl", nav.scrollLeft > 2);
+    w.classList.toggle("fr", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
+  }
+  function setup(nav) {
+    if (nav.dataset.ready) return;
+    nav.dataset.ready = "1";
+    var ind = nav.querySelector(".uind");
+    var on = nav.querySelector(".utab.on");
+    nav.classList.add("js");
+    function place(a, anim) {
+      if (!ind || !a) { if (ind) ind.style.width = "0"; return; }
+      if (!anim) ind.style.transition = "none";
+      ind.style.width = a.offsetWidth + "px";
+      ind.style.transform = "translateX(" + a.offsetLeft + "px)";
+      if (!anim) { ind.offsetWidth; ind.style.transition = ""; }
+    }
+    var k = key(nav), prev = null;
+    try { prev = JSON.parse(sessionStorage.getItem(k) || "null"); sessionStorage.removeItem(k); } catch (e) {}
+    if (on && on.offsetLeft + on.offsetWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - 24;
+    if (prev && ind && !calm) {
+      ind.style.transition = "none";
+      ind.style.width = prev.w + "px";
+      ind.style.transform = "translateX(" + prev.x + "px)";
+      ind.offsetWidth;
+      ind.style.transition = "";
+      requestAnimationFrame(function () { place(on, true); });
+    } else place(on, false);
+    nav.addEventListener("click", function (ev) {
+      var a = ev.target.closest(".utab");
+      if (!a) return;
+      var cur = nav.querySelector(".utab.on");
+      if (cur) try { sessionStorage.setItem(k, JSON.stringify({ x: cur.offsetLeft, w: cur.offsetWidth })); } catch (e) {}
+      // 같은 화면 안에서 바뀌는 탭(검색 유형)은 바로 옮긴다
+      if (a.hasAttribute("data-kind")) { if (cur) cur.classList.remove("on"); a.classList.add("on"); place(a, !calm); }
+    });
+    nav.addEventListener("scroll", function () { fades(nav); }, { passive: true });
+    window.addEventListener("resize", function () { place(nav.querySelector(".utab.on"), false); fades(nav); });
+    fades(nav);
+  }
+  window.ewmTabs = function (root) { (root || document).querySelectorAll(".utabs").forEach(setup); };
+  window.ewmTabs();
+})();
+
+// 좁히기 드롭다운: 검색(초성 포함), 최근 선택 3개 위에, ↑↓ Enter Esc, 바깥 누르면 닫기
+(function () {
+  var CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+  function cho(s) {
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      out += c >= 0xac00 && c <= 0xd7a3 ? CHO[Math.floor((c - 0xac00) / 588)] : s[i];
+    }
+    return out.toLowerCase();
+  }
+  function isCho(q) { return /^[ㄱ-ㅎ]+$/.test(q); }
+  function recentKey(d) { return "ewm-recent:" + location.pathname + ":" + d.dataset.key; }
+  function recents(d) { try { return JSON.parse(localStorage.getItem(recentKey(d)) || "[]"); } catch (e) { return []; } }
+
+  document.querySelectorAll(".fdrop").forEach(function (d) {
+    var det = d.querySelector("details");
+    var input = d.querySelector(".fsearch");
+    var list = d.querySelector(".flist");
+    var none = d.querySelector(".fnone");
+    var opts = Array.prototype.slice.call(list.querySelectorAll(".fopt"));
+    // 최근 선택 3개를 '전체' 바로 아래로
+    var rec = recents(d).filter(function (n) { return opts.some(function (o) { return o.dataset.name === n; }); }).slice(0, 3);
+    if (rec.length) {
+      var first = opts[0].parentElement;
+      var head = document.createElement("li"); head.className = "fhead"; head.textContent = "최근 선택";
+      var sep = document.createElement("li"); sep.className = "fsep";
+      var anchor = first.nextSibling;
+      list.insertBefore(head, anchor);
+      rec.forEach(function (n) {
+        var o = opts.filter(function (x) { return x.dataset.name === n; })[0];
+        list.insertBefore(o.parentElement, anchor);
+      });
+      list.insertBefore(sep, anchor);
+    }
+    function visible() { return opts.filter(function (o) { return !o.parentElement.hidden; }); }
+    function setAct(o) {
+      opts.forEach(function (x) { x.classList.remove("act"); });
+      if (o) { o.classList.add("act"); o.scrollIntoView({ block: "nearest" }); }
+    }
+    function filter() {
+      var q = input.value.trim().toLowerCase();
+      var qc = isCho(q);
+      opts.forEach(function (o) {
+        var n = o.dataset.name;
+        var name = (n || "전체").toLowerCase();
+        var hit = !q || name.indexOf(q) >= 0 || (qc && cho(name).indexOf(q) >= 0);
+        if (q && n === "") hit = false;
+        o.parentElement.hidden = !hit;
+      });
+      list.querySelectorAll(".fhead, .fsep").forEach(function (x) { x.hidden = !!q; });
+      var v = visible();
+      none.hidden = v.length > 0;
+      setAct(q ? v[0] : null);
+    }
+    input.addEventListener("input", filter);
+    det.addEventListener("toggle", function () {
+      if (det.open) {
+        document.querySelectorAll(".fdrop details[open]").forEach(function (o) { if (o !== det) o.open = false; });
+        input.value = ""; filter();
+        if (window.matchMedia("(min-width: 761px)").matches) setTimeout(function () { input.focus(); }, 30);
+      }
+    });
+    d.addEventListener("keydown", function (ev) {
+      if (!det.open) return;
+      var v = visible(), i = v.indexOf(list.querySelector(".fopt.act"));
+      if (ev.key === "ArrowDown") { ev.preventDefault(); setAct(v[Math.min(v.length - 1, i + 1)]); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); setAct(v[Math.max(0, i - 1)]); }
+      else if (ev.key === "Enter" && i >= 0) { ev.preventDefault(); v[i].click(); }
+      else if (ev.key === "Escape") { ev.preventDefault(); det.open = false; d.querySelector("summary").focus(); }
+    });
+    list.addEventListener("click", function (ev) {
+      var o = ev.target.closest(".fopt");
+      if (!o || !o.dataset.name) return;
+      var r = recents(d).filter(function (n) { return n !== o.dataset.name; });
+      r.unshift(o.dataset.name);
+      try { localStorage.setItem(recentKey(d), JSON.stringify(r.slice(0, 3))); } catch (e) {}
+    });
+    // 폰 하단 시트: 어두운 배경(summary::before)을 누르면 닫기
+    d.querySelector("summary").addEventListener("click", function (ev) {
+      if (det.open && ev.target === ev.currentTarget && ev.offsetY < 0) { ev.preventDefault(); det.open = false; }
+    });
+  });
+  document.addEventListener("click", function (ev) {
+    document.querySelectorAll(".fdrop details[open]").forEach(function (det) {
+      if (!det.querySelector(".fpop").contains(ev.target) && !det.querySelector("summary").contains(ev.target)) det.open = false;
+    });
+  });
+})();
+
+
+// 비어 있는 날짜 칸 표시
+(function () {
+  function mark(i) { i.classList.toggle("empty", !i.value); }
+  document.querySelectorAll('input[type="date"]').forEach(function (i) {
+    mark(i);
+    i.addEventListener("input", function () { mark(i); });
+    i.addEventListener("change", function () { mark(i); });
+  });
 })();

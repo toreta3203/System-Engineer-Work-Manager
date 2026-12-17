@@ -416,7 +416,6 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
 
 #[derive(Deserialize)]
 struct ThemeForm {
-    theme: String,
     #[serde(default)]
     mode: String,
 }
@@ -425,11 +424,19 @@ async fn theme_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): 
     if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
     }
-    let msg = blocking(&app, move |a| match a.theme.set(&f.theme, if f.mode.is_empty() { "system" } else { &f.mode }) {
-        Ok(c) => format!("'{}' 색상을 적용하였습니다", c.theme().name),
+    let fetch = headers.get("x-partial").is_some();
+    let res = blocking(&app, move |a| a.theme.set_mode(if f.mode.is_empty() { "system" } else { &f.mode })).await;
+    if fetch {
+        // 설정 화면에서 바로 바꾼 경우: 화면은 이미 바뀌었으니 결과만 알린다
+        return match res {
+            Ok(_) => StatusCode::NO_CONTENT.into_response(),
+            Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+        };
+    }
+    let msg = match res {
+        Ok(c) => format!("화면 모드를 '{}'(으)로 설정하였습니다", crate::theme::MODES.iter().find(|m| m.0 == c.mode).map(|m| m.1).unwrap_or("")),
         Err(e) => format!("오류: {e}"),
-    })
-    .await;
+    };
     Redirect::to(&format!("/settings?theme={}#theme", ewm_core_api::url_encode(&msg))).into_response()
 }
 
@@ -625,29 +632,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn theme_pick_applies_everywhere() {
+    async fn screen_mode_applies_everywhere() {
         let (app, _d) = test_app();
         let (_, b) = get(&app, "/").await;
-        assert!(b.contains(r#"data-theme="graphite" data-mode="system""#), "기본 테마");
+        assert!(b.contains(r#"data-theme="graphite" data-mode="system""#), "기본은 시스템 설정 따름");
         let (_, b) = get(&app, "/settings").await;
-        assert!(b.contains("화면 색상") && b.contains("포레스트 그린") && b.contains("사용 중"));
+        assert!(b.contains("화면 모드") && b.contains("시스템 설정 따름") && !b.contains("화면 색상") && !b.contains("포레스트"));
 
-        let (s, _, _) = post(&app, "/settings/theme", &[("theme", "forest"), ("mode", "dark")], Some("https://evil.example")).await;
+        let (s, _, _) = post(&app, "/settings/theme", &[("mode", "dark")], Some("https://evil.example")).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
-        let (s, loc, _) = post(&app, "/settings/theme", &[("theme", "forest"), ("mode", "dark")], Some("http://ewm.test")).await;
+        let (s, loc, _) = post(&app, "/settings/theme", &[("mode", "dark")], Some("http://ewm.test")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert!(loc.starts_with("/settings?theme="), "{loc}");
         let (_, b) = get(&app, "/p/docs").await;
-        assert!(b.contains(r#"data-theme="forest" data-mode="dark""#));
-        assert!(b.contains(r##"name="theme-color" content="#0b120e""##), "어두운 바탕색");
+        assert!(b.contains(r#"data-theme="graphite" data-mode="dark""#));
+        assert!(b.contains(r##"name="theme-color" content="#1b1c1f""##), "어두운 바탕색");
 
-        let (_, loc, _) = post(&app, "/settings/theme", &[("theme", "neon"), ("mode", "dark")], Some("http://ewm.test")).await;
+        let (_, loc, _) = post(&app, "/settings/theme", &[("mode", "sepia")], Some("http://ewm.test")).await;
         assert!(loc.contains(&ewm_core_api::url_encode("오류")), "{loc}");
-        assert_eq!(app.theme.get().theme, "forest", "잘못된 값은 저장하지 않는다");
+        assert_eq!(app.theme.get().mode, "dark", "잘못된 값은 저장하지 않는다");
 
         // 새 배치: 사이드바(개수 배지)·탭 바·명령 팔레트 버튼·보조 패널·상태 표시줄, 기존 메뉴는 그대로
-        app.theme.set("ide", "dark").unwrap();
-        assert_eq!(app.theme.get().theme, "graphite", "이전 'IDE 다크' 설정은 그래파이트로");
         for uri in ["/", "/p/docs", "/a/doc-new", "/search?q=grub2", "/settings"] {
             let (s, b) = get(&app, uri).await;
             assert_eq!(s, StatusCode::OK, "{uri}");
@@ -661,7 +666,7 @@ mod tests {
 
         let (s, css) = get(&app, "/static/themes.css").await;
         assert_eq!(s, StatusCode::OK);
-        assert!(css.contains(r#"[data-theme="mono"][data-mode="system"]"#));
+        assert!(css.contains(r#"[data-theme="graphite"][data-mode="system"]"#) && !css.contains("mono"));
     }
 
     #[tokio::test]
@@ -948,7 +953,7 @@ mod tests {
         let l = std::fs::read_to_string(&log).unwrap();
         assert!(l.contains("tags: [할일완료]") && l.contains("- [x] 보고서 보내기 (완료 "), "{l}");
         let (_, b) = get(&app, "/p/todo?show=done").await;
-        assert!(b.contains("보고서 보내기") && !b.contains("패치 계획 공유") && b.contains("완료 1"));
+        assert!(b.contains("보고서 보내기") && !b.contains("패치 계획 공유") && b.contains("완료<span class=\"cnt\">1</span>"));
         let rec = app.query().get("todo:할일.md:5").unwrap().unwrap();
         assert_eq!(rec.fields["상태"], "완료");
         let done_key = rec.fields["_key"].clone();

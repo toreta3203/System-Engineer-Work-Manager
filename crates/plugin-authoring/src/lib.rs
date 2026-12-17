@@ -215,7 +215,7 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
             FormField::new("folder", "폴더", FieldKind::Suggest(folders))
                 .value(get("folder"))
                 .help("목록에 없는 폴더는 새로 생성됩니다.")
-                .placeholder("예: Linux/RHEL (비워 두면 최상위)"),
+                .placeholder("예시: Linux/RHEL (비워 두면 최상위)"),
         );
         fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().placeholder("파일 이름으로도 사용됩니다"));
     } else {
@@ -233,12 +233,12 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
         let name = format!("prop_{k}");
         let mut f = FormField::new(&name, &label, field_kind(&opts, &k)).value(get(&name));
         if k == "os" {
-            f = f.placeholder("예: rhel");
+            f = f.placeholder("예시: rhel");
         }
         fields.push(f);
     }
     fields.push(
-        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분 (예: linux, rhel)"),
+        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분 (예시: linux, rhel)"),
     );
     fields
 }
@@ -677,7 +677,7 @@ fn preview_page(title: &str, action: &str, form: &Params, original: &str, polish
         let list = missing.iter().take(5).map(|m| m.lines().next().unwrap_or("").to_string()).collect::<Vec<_>>().join(" / ");
         blocks.push(notice(
             "warning",
-            format!("명령어·코드·제목·링크 중 {}건이 원문과 다릅니다 (예: {list}). 정리본을 저장하기 전에 반드시 확인하십시오.", missing.len()),
+            format!("명령어·코드·제목·링크 중 {}건이 원문과 다릅니다 (예시: {list}). 정리본을 저장하기 전에 반드시 확인하십시오.", missing.len()),
         ));
     }
     if original == polished {

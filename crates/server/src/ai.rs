@@ -56,7 +56,7 @@ impl OpenAi {
         gpt.sort();
         gpt.reverse();
         let sample = gpt.iter().take(8).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-        Err(format!("키는 유효하나 모델 '{}'을(를) 찾을 수 없습니다. 사용 가능한 모델 예: {sample}", self.model))
+        Err(format!("키는 유효하나 모델 '{}'을(를) 찾을 수 없습니다. 사용 가능한 모델(예시): {sample}", self.model))
     }
 }
 
