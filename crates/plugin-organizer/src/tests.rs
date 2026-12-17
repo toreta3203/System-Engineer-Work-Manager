@@ -137,6 +137,15 @@ fn preview_approve_review_flow() {
     assert_eq!(svc.runs(10).len(), 2);
     let v = r.pages["org"].render(&NoQuery, &params(&[("tab", "history")])).unwrap();
     assert!(format!("{:?}", v.blocks).contains("승인 이동"));
+    // 옮긴 내용은 OneDrive 98_Logs 의 달별 Markdown 로그에도 남고, 로그 탭에서 보인다.
+    let months = svc.log_months();
+    assert_eq!(months.len(), 1);
+    let text = svc.log_text(&months[0]).unwrap();
+    assert!(text.contains("| 옮김 | 00_Inbox/KVM_설치.txt | 02_기술문서/Linux |"));
+    assert!(text.contains("검토함 이동"));
+    let v = r.pages["org"].render(&NoQuery, &params(&[("tab", "log")])).unwrap();
+    let shown = format!("{:?}", v.blocks);
+    assert!(shown.contains("KVM_설치.txt") && shown.contains("04_사내업무/회의록"));
 }
 
 #[test]

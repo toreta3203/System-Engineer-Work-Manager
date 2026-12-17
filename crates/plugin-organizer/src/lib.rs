@@ -1,7 +1,7 @@
 //! OneDrive 정리 플러그인.
 //!
 //! 메뉴 "OneDrive 정리" (`/p/org?tab=…`)
-//! - 현황, 승인 대기, 검토함, 전체 미리보기, 이력, 규칙, 설정
+//! - 현황, 승인 대기, 검토함, 전체 미리보기, 이력, 로그(OneDrive 98_Logs 의 Markdown), 규칙, 설정
 //!
 //! 입력 화면 (`/a/org-…`)
 //! - preview, approve, review, ignore, recover, settings
@@ -106,6 +106,7 @@ const TABS: &[(&str, &str)] = &[
     ("review", "검토함"),
     ("preview", "전체 미리보기"),
     ("history", "이력"),
+    ("log", "로그"),
     ("rules", "규칙"),
     ("settings", "설정"),
 ];
@@ -236,6 +237,7 @@ impl PageProvider for OrgPage {
             "review" => review_tab(svc, &mut blocks),
             "preview" => preview_tab(svc, &mut blocks),
             "history" => history_tab(svc, &mut blocks),
+            "log" => log_tab(svc, params.get("month").map(String::as_str), &mut blocks),
             "run" => run_tab(svc, params.get("id").map(String::as_str).unwrap_or(""), &mut blocks),
             "rules" => rules_tab(svc, &mut blocks),
             "settings" => blocks.push(Block::Form(settings_form(&svc.settings()))),
@@ -455,6 +457,30 @@ fn history_tab(svc: &Service, b: &mut Vec<Block>) {
         return;
     }
     b.push(Block::Items(runs.iter().map(run_item).collect()));
+}
+
+fn log_tab(svc: &Service, month: Option<&str>, b: &mut Vec<Block>) {
+    let Some(dir) = svc.log_dir() else {
+        b.push(notice("warning", "OneDrive 폴더를 찾을 수 없어 로그를 읽지 못했습니다."));
+        return;
+    };
+    let rel = ewm_organizer::runlog::LOG_DIR;
+    b.push(Block::Text(format!(
+        "옮기기·복구·오류가 있을 때마다 OneDrive `{rel}/YYYY-MM.md` 파일에 남깁니다. 옮길 것 없는 주기 미리보기는 남기지 않습니다."
+    )));
+    let months = svc.log_months();
+    let Some(current) = month.filter(|m| months.iter().any(|x| x == m)).or(months.first().map(String::as_str)) else {
+        b.push(Block::Text("아직 남은 로그가 없습니다.".into()));
+        return;
+    };
+    b.push(Block::Chips(
+        months.iter().map(|m| (m.clone(), format!("{}&month={m}", tab_href("log")), m == current)).collect(),
+    ));
+    b.push(Block::Properties(vec![("파일".into(), dir.join(format!("{current}.md")).display().to_string())]));
+    match svc.log_text(current) {
+        Some(text) => b.push(Block::Markdown(ewm_organizer::runlog::newest_first(&text))),
+        None => b.push(notice("warning", "로그 파일을 읽지 못했습니다.")),
+    }
 }
 
 fn run_tab(svc: &Service, id: &str, b: &mut Vec<Block>) {

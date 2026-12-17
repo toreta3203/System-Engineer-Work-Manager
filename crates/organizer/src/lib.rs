@@ -4,6 +4,7 @@
 //! - [`classify`] 이름으로 분류
 //! - [`plan`]     미리보기(디스크를 바꾸지 않음)와 실행
 //! - [`journal`]  이동 전 기록, 중단 후 복구
+//! - [`runlog`]   사람이 읽는 실행 로그 (OneDrive `98_Logs/OneDrive_정리/YYYY-MM.md`)
 //! - [`service`]  대시보드·주기 실행용 기능 (승인 방식, 이력, 규칙 저장)
 
 pub mod backup_cleanup;
@@ -12,6 +13,7 @@ pub mod config;
 pub mod filesystem;
 pub mod journal;
 pub mod plan;
+pub mod runlog;
 pub mod service;
 
 pub use classify::{Decision, Rules};

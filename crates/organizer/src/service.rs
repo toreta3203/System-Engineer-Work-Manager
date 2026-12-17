@@ -7,11 +7,14 @@
 //! - `rules-backups/`  규칙 파일을 고치기 전 백업
 //! - `settings.json`   승인 방식, 주기, 대기 시간
 //! - `ignored.json`    그대로 두기로 한 항목
+//!
+//! 사람이 읽는 실행 로그는 OneDrive `98_Logs/OneDrive_정리/YYYY-MM.md` 에 남긴다 ([`runlog`]).
 
 use crate::classify::{Rules, normalize};
 use crate::config::{RulesFile, check_folder};
 use crate::filesystem::{Stamp, present, validate_chain};
 use crate::journal::Journal;
+use crate::runlog;
 use crate::plan::{
     self, Action, ApplyReport, Entry, Plan, PlanOptions, RecoverReport, RouteGuard,
     choose_destination,
@@ -530,7 +533,28 @@ impl Service {
             let _ = write_atomic(&self.dir("runs").join(format!("{}.json", run.id)), &bytes);
             prune(&self.dir("runs"), KEEP_RUNS);
         }
+        if runlog::worth_logging(&run)
+            && let Some(dir) = self.log_dir()
+            && let Err(e) = runlog::append(&dir, &run)
+        {
+            eprintln!("OneDrive 정리 로그 쓰기 실패: {e:#}");
+        }
         run
+    }
+
+    /// 사람이 읽는 실행 로그 폴더 (OneDrive 가 연결되어 있을 때만).
+    pub fn log_dir(&self) -> Option<PathBuf> {
+        self.root().ok().map(|r| r.join(runlog::LOG_DIR))
+    }
+
+    /// 로그가 있는 달 목록 (최근 달부터).
+    pub fn log_months(&self) -> Vec<String> {
+        self.log_dir().map(|d| runlog::months(&d)).unwrap_or_default()
+    }
+
+    /// 한 달 로그 원문.
+    pub fn log_text(&self, month: &str) -> Option<String> {
+        runlog::read(&self.log_dir()?, month)
     }
 
     fn start(&self, trigger: &str) -> RunRecord {
