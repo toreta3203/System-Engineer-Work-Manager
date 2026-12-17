@@ -155,7 +155,7 @@ fn status_bar(app: &App) -> Markup {
     let cal = app.calendars.ids().first().map(|id| app.calendars.status(id));
     html! {
         footer.statusbar {
-            span.sb.ok[ok].bad[!ok] { span.sdot {} @if ok { "색인 정상" } @else { "원본 확인 필요" } }
+            span.sb.ok[ok].bad[!ok] { span.sdot {} @if ok { "Indexing : OK" } @else { "Indexing : 원본 확인 필요" } }
             span.sb { "레코드 " (app.query().count(None).unwrap_or(0)) }
             span.sb { "색인 " @match st.last_run { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
             @if let Some(c) = cal {
