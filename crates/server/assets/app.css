@@ -836,3 +836,19 @@ input { text-overflow: ellipsis; }
 .md input.task-live { width: 16px; height: 16px; margin: 0 8px 0 -22px; vertical-align: -3px; accent-color: var(--accent); cursor: pointer; }
 .md li.task-done { color: var(--muted); }
 .md li.task-done > p, .md li.task-done { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+
+/* 저장·취소 버튼 줄 (모든 양식 공통): 오른쪽 정렬, [취소] [저장] 순서, 간격 8px.
+   Enter 키가 저장으로 가도록 HTML 순서는 저장이 먼저이고, 화면 순서만 바꾼다. */
+.form .form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.form .form-actions a.btn.secondary { order: -1; margin-left: 0 !important; }
+/* 카드 모양의 긴 양식(장비·장애 이력 등): 카드 안에 띠를 두지 않고 내용 아래 16px 띄워 둔다 */
+.form.long:not(:has(> details.fgroup)) .form-actions.sticky,
+[data-layout="ide"] .form.long:not(:has(> details.fgroup)) .form-actions.sticky {
+  position: static; margin: 16px 0 0; padding: 0; background: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 0;
+}
+.form.long:not(:has(> details.fgroup)) .form-actions.sticky .btn { padding: 8px 18px; }
+@media (max-width: 760px) {
+  .form .form-actions .btn { flex: 0 1 auto; }
+  .form .form-actions .btn.primary, .form .form-actions button.btn:first-child:not(.secondary) { flex: 1 1 auto; }
+}
