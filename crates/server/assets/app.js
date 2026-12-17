@@ -1,3 +1,9 @@
+// 화면 본문(main)의 처음 HTML 을 기억해 둔다: 부분 갱신 때 바뀐 부분만 고르는 데 쓴다 (다른 스크립트가 손대기 전에)
+(function () {
+  var m = document.querySelector("main");
+  if (m) Array.prototype.forEach.call(m.children, function (n) { n.__src = n.outerHTML; });
+})();
+
 // 실시간 검색, 코드 복사 버튼, 서비스 워커 등록.
 (function () {
   "use strict";
@@ -86,6 +92,7 @@
         f.appendChild(h);
       }
       setTimeout(function () {
+        if (ev.defaultPrevented) return; // 페이지 이동 없이 처리하는 양식(할 일 등)
         f.querySelectorAll('button[type="submit"]').forEach(function (x) { x.disabled = true; });
         b.textContent = busy;
         b.classList.add("is-busy");
@@ -159,7 +166,9 @@
       function (el) { return !el.disabled && el.type !== "hidden" && el.offsetParent !== null && !el.closest(".combo-list"); });
   }
   function nextAfter(el) { var f = focusables(), i = f.indexOf(el); return i >= 0 ? f[i + 1] : null; }
-  document.querySelectorAll("input[data-choices]").forEach(function (inp) {
+  function initCombo(inp) {
+    if (inp.dataset.combo) return;
+    inp.dataset.combo = "1";
     var list = document.getElementById(inp.getAttribute("data-choices"));
     if (!list) return;
     var combo = inp.closest(".combo") || inp.parentElement;
@@ -249,7 +258,9 @@
       if (ev.relatedTarget && combo.contains(ev.relatedTarget)) return;
       setTimeout(function () { if (!combo.contains(document.activeElement)) setOpen(false); }, 0);
     });
-  });
+  }
+  document.querySelectorAll("input[data-choices]").forEach(initCombo);
+  window.ewmCombo = function (root) { root.querySelectorAll("input[data-choices]").forEach(initCombo); };
 
   // --- 문서 보기: ## 섹션을 토글로. 넓은 화면은 모두 펼침, 폰(좁은 화면)은 첫 섹션만.
   document.querySelectorAll(".md[data-sections]").forEach(function (md) {
@@ -849,6 +860,80 @@
         n.className = "choice-msg notice tone-critical";
         n.textContent = "저장하지 못하였습니다. 연결을 확인하십시오.";
         box.querySelector(".fgroup-body").prepend(n);
+      });
+  });
+})();
+
+// 할 일 추가·체크: 페이지를 다시 불러오지 않고 바뀐 부분만 그 자리에서 바꾼다.
+// 스크롤·포커스는 그대로. 다른 화면으로 가는 결과면 그때만 이동한다. JS 가 없으면 원래 form 동작.
+(function () {
+  var INPLACE = ["/a/todo-add", "/a/todo-toggle"];
+  function inplace(form) {
+    try { return INPLACE.indexOf(new URL(form.action, location.href).pathname) >= 0; } catch (e) { return false; }
+  }
+  // main 의 자식 중 받은 HTML 이 같은 것은 그대로 두고(입력값·이벤트 유지), 바뀐 것만 새것으로
+  function swapMain(doc) {
+    var main = document.querySelector("main"), fresh = doc.querySelector("main");
+    if (!main || !fresh) return false;
+    var old = Array.prototype.slice.call(main.children), used = 0, out = [];
+    Array.prototype.slice.call(fresh.children).forEach(function (n) {
+      var html = n.outerHTML, hit = -1;
+      for (var k = used; k < old.length; k++) if (old[k].__src === html) { hit = k; break; }
+      if (hit >= 0) { out.push(old[hit]); used = hit + 1; }
+      else { var m = document.importNode(n, true); m.__src = html; out.push(m); }
+    });
+    old.forEach(function (o) { if (out.indexOf(o) < 0) o.remove(); });
+    out.forEach(function (n) { main.appendChild(n); });
+    if (window.ewmCombo) window.ewmCombo(main);
+    if (window.ewmTabs) window.ewmTabs(main);
+    if (doc.title) document.title = doc.title;
+    return true;
+  }
+
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (ev.defaultPrevented || !inplace(form) || !window.fetch || !window.DOMParser) return;
+    ev.preventDefault();
+    var fd = new FormData(form), sub = ev.submitter;
+    if (sub && sub.name && !fd.has(sub.name)) fd.append(sub.name, sub.value);
+    var btns = form.querySelectorAll("button");
+    btns.forEach(function (b) { b.disabled = true; });
+    var li = form.closest("li.check");
+    if (li) li.classList.add("is-busy");
+    var focusName = document.activeElement && form.contains(document.activeElement) && document.activeElement.name;
+    var isAdd = form.querySelector('input[name="text"]') && !li;
+    fetch(form.action, { method: "POST", body: new URLSearchParams(fd), headers: { "X-Inplace": "1" } })
+      .then(function (r) { return r.text().then(function (t) { return { r: r, t: t }; }); })
+      .then(function (x) {
+        var u = new URL(x.r.url);
+        if (x.r.redirected && u.pathname !== location.pathname) { location.href = x.r.url; return; }
+        var doc = new DOMParser().parseFromString(x.t, "text/html");
+        var keepY = window.scrollY;
+        if (!swapMain(doc)) { location.href = x.r.url; return; }
+        if (x.r.redirected) {
+          // 주소의 안내 문구(msg)는 화면에만 보이고 주소에는 남기지 않는다
+          u.searchParams.delete("msg");
+          history.replaceState(null, "", u.pathname + u.search + u.hash);
+        }
+        window.scrollTo(0, keepY);
+        btns.forEach(function (b) { b.disabled = false; });
+        if (li) li.classList.remove("is-busy");
+        var nf = null;
+        document.querySelectorAll("main form").forEach(function (f) { if (!nf && f.action === form.action && f.querySelector('input[name="text"]')) nf = f; });
+        if (isAdd && x.r.redirected && nf) {
+          // 추가가 끝났으면 칸을 비우고, 이어서 입력할 수 있게 커서를 둔다
+          nf.reset();
+          var t = nf.querySelector('input[name="text"]');
+          if (t) t.focus();
+        } else if (focusName && nf) {
+          var e = nf.querySelector('[name="' + focusName + '"]');
+          if (e) e.focus();
+        }
+      })
+      .catch(function () {
+        btns.forEach(function (b) { b.disabled = false; });
+        if (li) li.classList.remove("is-busy");
+        alert("저장하지 못하였습니다. 연결을 확인하십시오.");
       });
   });
 })();

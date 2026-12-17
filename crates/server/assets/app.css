@@ -887,3 +887,4 @@ input { text-overflow: ellipsis; }
   .pv-new input[name=version] { flex: 0 0 90px; }
   .pv-add-input { font-size: 16px; }
 }
+li.check.is-busy { opacity: .55; pointer-events: none; }
