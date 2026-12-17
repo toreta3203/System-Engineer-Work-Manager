@@ -320,3 +320,80 @@
     apply(form.dataset.savedTheme, form.dataset.savedMode);
   });
 })();
+
+// IDE 배치: 최근 화면 탭, 보조 패널(이 화면 목차), 패널 접기
+(function () {
+  var bar = document.querySelector(".tabbar");
+  if (!bar) return;
+  var root = document.documentElement;
+  var KEY = "ewm-tabs", MAX = 7;
+  var here = location.pathname + location.search;
+  var title = bar.dataset.title || document.title;
+  var list = [];
+  try { list = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) {}
+  if (!Array.isArray(list)) list = [];
+  // 같은 화면이면 제목만 고친다. 새 화면은 끝에 붙이고, 넘치면 오래된 것부터 뺀다.
+  var found = list.find(function (t) { return t.u === here; });
+  if (found) found.t = title; else list.push({ u: here, t: title });
+  while (list.length > MAX) { var i = list.findIndex(function (t) { return t.u !== here; }); list.splice(i, 1); }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {} }
+  save();
+  var wrap = bar.querySelector(".tabs-open");
+  function render() {
+    wrap.innerHTML = "";
+    list.forEach(function (t) {
+      var a = document.createElement("a");
+      a.className = "wtab" + (t.u === here ? " on" : "");
+      a.href = t.u;
+      a.title = t.t;
+      var dot = document.createElement("span"); dot.className = "dot";
+      var tt = document.createElement("span"); tt.className = "tt"; tt.textContent = t.t;
+      a.appendChild(dot); a.appendChild(tt);
+      if (t.u !== here) {
+        var x = document.createElement("button");
+        x.type = "button"; x.className = "x"; x.textContent = "×"; x.setAttribute("aria-label", t.t + " 탭 닫기");
+        x.addEventListener("click", function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          list = list.filter(function (o) { return o.u !== t.u; }); save(); render();
+        });
+        a.appendChild(x);
+      }
+      wrap.appendChild(a);
+    });
+    var on = wrap.querySelector(".wtab.on");
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  render();
+
+  // 보조 패널 접기 (기억)
+  try { if (localStorage.getItem("ewm-aux") === "off") root.classList.add("aux-off"); } catch (e) {}
+  var tog = bar.querySelector(".aux-toggle");
+  if (tog) tog.addEventListener("click", function () {
+    var off = root.classList.toggle("aux-off");
+    try { localStorage.setItem("ewm-aux", off ? "off" : "on"); } catch (e) {}
+  });
+
+  // 이 화면 목차: 본문 제목들
+  var toc = document.querySelector(".aux-toc");
+  if (!toc) return;
+  var heads = Array.prototype.slice.call(document.querySelectorAll("main h2, main .md h3")).slice(0, 40);
+  var n = 0;
+  heads.forEach(function (h) {
+    var text = (h.textContent || "").trim();
+    if (!text) return;
+    if (!h.id) h.id = "s-" + (++n);
+    var a = document.createElement("a");
+    a.href = "#" + h.id;
+    a.textContent = text;
+    a.title = text;
+    if (h.tagName === "H3") a.className = "sub";
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      var d = h.closest("details");
+      if (d && !d.open) d.open = true;
+      h.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    });
+    toc.appendChild(a);
+  });
+  if (!toc.children.length) { var head = toc.previousElementSibling; if (head) head.hidden = true; }
+})();

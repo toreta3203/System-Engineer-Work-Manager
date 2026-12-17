@@ -30,6 +30,10 @@ pub struct Theme {
     pub desc: &'static str,
     pub light: Palette,
     pub dark: Palette,
+    /// 화면 배치: "basic" 또는 "ide" (아이콘 줄·탭 바·보조 패널·상태 표시줄)
+    pub layout: &'static str,
+    /// 보조 강조색 (경로·코드 이름 등) 밝게 / 어둡게
+    pub accent2: (&'static str, &'static str),
 }
 
 pub const DEFAULT_THEME: &str = "navy";
@@ -52,6 +56,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#020617", nav_text: "#cbd5e1", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
             nav_on_bg: "rgba(96,165,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#020617",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "slate",
@@ -69,6 +74,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#060c0e", nav_text: "#c5d0d5", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(45,212,191,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c0e",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "sand",
@@ -86,6 +92,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#0c0908", nav_text: "#d8cfc6", nav_brand: "#fff8f0", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(232,160,116,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#0c0908",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "forest",
@@ -103,6 +110,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#060c09", nav_text: "#c4d4ca", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(116,198,157,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c09",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "indigo",
@@ -120,6 +128,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#08071a", nav_text: "#cbc8ea", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(167,139,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#08071a",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "mono",
@@ -137,6 +146,25 @@ pub const THEMES: &[Theme] = &[
             nav: "#141416", nav_text: "#c4c4c4", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(126,166,255,.16)", nav_on_text: "#ffffff", nav_edge: "#2a2a2d", code_bg: "#0b0b0c",
         },
+        layout: "basic", accent2: ("#15803d", "#4ade80"),
+    },
+    Theme {
+        id: "ide",
+        name: "IDE 다크",
+        desc: "개발 도구 같은 차콜 화면. 아이콘 줄·탭·상태 표시줄이 함께 바뀝니다.",
+        light: Palette {
+            bg: "#f3f3f3", panel: "#ffffff", text: "#1f1f1f", muted: "#5c5c5c", line: "#e0e0e0",
+            accent: "#c4314b", accent_soft: "#fbe7ea", on_accent: "#ffffff",
+            nav: "#ebebeb", nav_text: "#3b3b3b", nav_brand: "#111111", nav_hover: "rgba(0,0,0,.05)",
+            nav_on_bg: "#ffffff", nav_on_text: "#111111", nav_edge: "#dcdcdc", code_bg: "#1e1e1e",
+        },
+        dark: Palette {
+            bg: "#1e1e1e", panel: "#252526", text: "#d4d4d4", muted: "#9d9d9d", line: "#333336",
+            accent: "#f47c7c", accent_soft: "#3a2326", on_accent: "#1e1e1e",
+            nav: "#181818", nav_text: "#c8c8c8", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
+            nav_on_bg: "rgba(255,255,255,.08)", nav_on_text: "#ffffff", nav_edge: "#2b2b2b", code_bg: "#161616",
+        },
+        layout: "ide", accent2: ("#147a56", "#4ec9a0"),
     },
 ];
 
@@ -163,8 +191,8 @@ pub fn css() -> String {
     let mut s = String::from("/* 자동 생성: crates/server/src/theme.rs */\n:root { color-scheme: light; }\n");
     let mut sys = String::new();
     for t in THEMES {
-        let dark = format!("{} {}", vars(&t.dark), DARK_COMMON);
-        s.push_str(&format!("[data-theme=\"{}\"] {{ {} }}\n", t.id, vars(&t.light)));
+        let dark = format!("{} --accent-2: {}; {}", vars(&t.dark), t.accent2.1, DARK_COMMON);
+        s.push_str(&format!("[data-theme=\"{}\"] {{ {} --accent-2: {}; }}\n", t.id, vars(&t.light), t.accent2.0));
         s.push_str(&format!("[data-theme=\"{}\"][data-mode=\"dark\"] {{ {} }}\n", t.id, dark));
         sys.push_str(&format!("  [data-theme=\"{}\"][data-mode=\"system\"] {{ {} }}\n", t.id, dark));
     }
@@ -260,6 +288,8 @@ mod tests {
                     ("on_accent/accent", p.on_accent, p.accent),
                     ("nav_text/nav", p.nav_text, p.nav),
                     ("nav_brand/nav", p.nav_brand, p.nav),
+                    ("accent2/panel", if mode == "light" { t.accent2.0 } else { t.accent2.1 }, p.panel),
+                    ("accent2/bg", if mode == "light" { t.accent2.0 } else { t.accent2.1 }, p.bg),
                 ];
                 for (name, fg, bg) in pairs {
                     let c = contrast(fg, bg);

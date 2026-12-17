@@ -641,6 +641,21 @@ mod tests {
         assert!(loc.contains(&ewm_core_api::url_encode("오류")), "{loc}");
         assert_eq!(app.theme.get().theme, "forest", "잘못된 값은 저장하지 않는다");
 
+        // IDE 다크: 아이콘 줄·탭 바·보조 패널·상태 표시줄이 붙고, 기존 메뉴는 그대로
+        app.theme.set("ide", "dark").unwrap();
+        for uri in ["/", "/p/docs", "/a/doc-new", "/search?q=grub2", "/settings"] {
+            let (s, b) = get(&app, uri).await;
+            assert_eq!(s, StatusCode::OK, "{uri}");
+            assert!(b.contains(r#"data-layout="ide""#) && b.contains("class=\"rail\"") && b.contains("statusbar"), "{uri}");
+            assert!(b.contains("tabbar") && b.contains("aux") && b.contains("nav class=\"tabs\""), "{uri}");
+            assert!(b.contains("기술 문서") && b.contains("문서 ") && b.contains("레코드 "), "{uri}");
+        }
+        let (_, b) = get(&app, "/p/docs").await;
+        assert!(b.contains("검색어를 입력하십시오"), "본문 위 빠른 검색");
+        app.theme.set("navy", "system").unwrap();
+        let (_, b) = get(&app, "/").await;
+        assert!(!b.contains("statusbar") && b.contains(r#"data-layout="basic""#), "다른 테마로 돌아가면 기존 배치");
+
         let (s, css) = get(&app, "/static/themes.css").await;
         assert_eq!(s, StatusCode::OK);
         assert!(css.contains(r#"[data-theme="mono"][data-mode="system"]"#));

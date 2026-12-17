@@ -17,6 +17,7 @@ const ICON_CAL: &str = "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5";
 const ICON_ALERT: &str = "M12 3 2 20h20zM12 10v5M12 18h.01";
 const ICON_TODO: &str = "M4 4h16v16H4zM8 12l3 3 5-6";
 const ICON_FOLDER: &str = "M3 6h6l2 2h10v11H3zM3 10h18";
+const ICON_PANEL: &str = "M3 4h18v16H3zM15 4v16";
 const ICON_MORE: &str = "M4 6h16M4 12h16M4 18h16";
 const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
 
@@ -70,7 +71,8 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
         (DOCTYPE)
         @let tc = app.theme.get();
         @let th = tc.theme();
-        html lang="ko" data-theme=(th.id) data-mode=(tc.mode) {
+        @let ide = th.layout == "ide";
+        html lang="ko" data-theme=(th.id) data-mode=(tc.mode) data-layout=(th.layout) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
@@ -94,6 +96,63 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                 title { (title) " · 업무 관리" }
             }
             body {
+                @if ide {
+                    div.shell.ide {
+                        nav.rail aria-label="바로 가기" {
+                            a.rail-mark href="/" title="대시보드" { "업" }
+                            @for n in &nav {
+                                a.rail-btn.on[is_active(current, &n.path)] href=(n.path) title=(n.title) aria-label=(n.title) { (icon(icon_for(&n.path))) }
+                            }
+                            span.rail-gap {}
+                            a.rail-btn.on[settings_active] href="/settings" title="설정" aria-label="설정" { (icon(ICON_GEAR)) }
+                        }
+                        nav.side {
+                            form.side-search method="get" action="/search" role="search" {
+                                (icon(ICON_SEARCH))
+                                input type="search" name="q" placeholder="검색" aria-label="검색";
+                            }
+                            div.side-label { "메뉴" }
+                            @for n in &nav {
+                                a.sitem.on[is_active(current, &n.path)] href=(n.path) {
+                                    span.st { (n.title) }
+                                    span.ss { (nav_sub(app, &n.path)) }
+                                }
+                            }
+                            div.side-label { "관리" }
+                            a.sitem.on[settings_active] href="/settings" { span.st { "설정" } span.ss { "색상 · 연결 · 색인" } }
+                        }
+                        div.work {
+                            div.tabbar data-current=(current) data-title=(title) {
+                                div.tabs-open {
+                                    a.wtab.on href=(current) { span.dot {} span.tt { (title) } }
+                                }
+                                a.wtab-add href="/a/doc-new" title="새 기술 문서" aria-label="새 기술 문서" { "+" }
+                                button.aux-toggle type="button" title="보조 패널" aria-label="보조 패널 열기·닫기" { (icon(ICON_PANEL)) }
+                            }
+                            div.workbody {
+                                main {
+                                    @if current != "/search" && current != "/" {
+                                        form.prompt method="get" action="/search" role="search" {
+                                            span.pr aria-hidden="true" { ">" }
+                                            input type="search" name="q" placeholder="검색어를 입력하십시오" aria-label="검색";
+                                        }
+                                    }
+                                    h1.pagetitle { (title) }
+                                    (body)
+                                }
+                                aside.aux aria-label="보조 패널" {
+                                    div.aux-head { "이 화면" }
+                                    nav.aux-toc {}
+                                    div.aux-head { "바로 가기" }
+                                    a.aux-link href="/a/doc-new" { "새 기술 문서" }
+                                    a.aux-link href="/p/todo" { "할 일" }
+                                    a.aux-link href="/search" { "통합 검색" }
+                                }
+                            }
+                            (status_bar(app, th.name))
+                        }
+                    }
+                } @else {
                 div.shell {
                     nav.side {
                         a.brand href="/" { "업무 관리" }
@@ -107,6 +166,7 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                         (body)
                     }
                 }
+                }
                 nav.tabs {
                     @for n in nav.iter().filter(|n| n.mobile) {
                         a.tab.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
@@ -118,6 +178,42 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
         }
     }
     .into_string()
+}
+
+/// IDE 배치 사이드바 항목 아래 보조줄
+fn nav_sub(app: &App, path: &str) -> String {
+    let n = |k: &str| app.query().count(Some(k)).unwrap_or(0);
+    match path {
+        "/" => "오늘 요약".into(),
+        "/search" => "문서 · 명령어 · 일정".into(),
+        "/p/docs" => format!("문서 {}개", n("doc")),
+        "/p/todo" => format!("할 일 {}개", n("todo")),
+        "/p/t-device" => format!("장비 {}대", n("device")),
+        "/p/t-schedule" => format!("일정 {}개", n("schedule")),
+        "/p/t-incident" => format!("장애 {}건", n("incident")),
+        "/p/org" => "OneDrive 자동 분류".into(),
+        p => p.to_string(),
+    }
+}
+
+/// IDE 배치 하단 상태 표시줄
+fn status_bar(app: &App, theme_name: &str) -> Markup {
+    let st = app.indexer.status();
+    let now = unix_now();
+    let ok = st.sources.iter().all(|s| s.available);
+    let cal = app.calendars.ids().first().map(|id| app.calendars.status(id));
+    html! {
+        footer.statusbar {
+            span.sb.ok[ok].bad[!ok] { span.sdot {} @if ok { "색인 정상" } @else { "원본 확인 필요" } }
+            span.sb { "레코드 " (app.query().count(None).unwrap_or(0)) }
+            span.sb { "색인 " @match st.last_run { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
+            @if let Some(c) = cal {
+                span.sb { "캘린더 " @match (c.error.is_some(), c.last_ok) { (true, _) => "오류", (false, Some(t)) => (relative_time(t, now)), _ => "연결 전" } }
+            }
+            span.sb { "AI " @if app.ai.key().is_some() { "연결됨" } @else { "미설정" } }
+            span.sb.right { (theme_name) }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
