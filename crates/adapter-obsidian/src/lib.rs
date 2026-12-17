@@ -1,6 +1,8 @@
 //! Obsidian 어댑터: Markdown 문서 하나를 레코드 여러 개로 바꾼다.
 //!
 //! - 문서 → `kind = "doc"` 레코드 하나. uid는 `doc:<vault 기준 경로>`.
+//!   작업 문서 폴더(options `work_folder`, 기본 `작업 기록/`) 안의 문서는 `kind = "workdoc"` (uid 형식은 같음).
+//!   본문의 체크 항목(`- [ ]`, `- [x]`) 수를 `_tasks_total`, `_tasks_done` 필드로 넣는다.
 //! - 문서 안 코드 블록 → `kind = "command"` 레코드. uid는 `doc:<경로>#cmd<번호>`.
 //! - Properties(앞머리 YAML) → 제목·태그·필드. 템플릿이 정해지면 속성 이름만 맞추면 된다.
 //! - `[[위키링크]]` → 연결(`links`). 같은 이름 파일이 vault에 있을 때만 연결한다.
@@ -128,6 +130,14 @@ impl Adapter for ObsidianAdapter {
         }
 
         let source = |location: Option<String>| SourceRef { source_id: ctx.source_id.clone(), path: path.clone(), location };
+        let (done, total) = task_counts(&parsed.body);
+        if total > 0 {
+            fields.insert("_tasks_total".into(), total.to_string());
+            fields.insert("_tasks_done".into(), done.to_string());
+        }
+        let work_folder = ctx.options.get("work_folder").map(String::as_str).unwrap_or(DEFAULT_WORK_FOLDER);
+        let doc_kind = if is_in_folder(&path, work_folder) { "workdoc" } else { "doc" };
+
         let mut out = Vec::with_capacity(1 + parsed.code_blocks.len());
         for (i, cb) in parsed.code_blocks.drain(..).enumerate() {
             let n = i + 1;
@@ -156,7 +166,7 @@ impl Adapter for ObsidianAdapter {
             0,
             Record {
                 uid: doc_uid,
-                kind: "doc".into(),
+                kind: doc_kind.into(),
                 title: parsed.title,
                 body: parsed.body,
                 tags: parsed.tags,
@@ -167,6 +177,62 @@ impl Adapter for ObsidianAdapter {
             },
         );
         Ok(out)
+    }
+}
+
+/// 작업 문서 폴더 기본값 (options `work_folder` 로 바꿀 수 있고, 비우면 작업 문서를 따로 두지 않는다).
+pub const DEFAULT_WORK_FOLDER: &str = "작업 기록/";
+
+/// `path` 가 `folder` (끝의 `/` 는 있어도 없어도 됨) 안에 있는가. 폴더가 비어 있으면 false.
+pub fn is_in_folder(path: &str, folder: &str) -> bool {
+    let f = nfc(folder.trim().trim_matches('/'));
+    !f.is_empty() && nfc(path).starts_with(&format!("{f}/"))
+}
+
+/// 본문의 체크 항목 (완료 수, 전체 수). 코드 블록 안은 세지 않는다.
+pub fn task_counts(body: &str) -> (usize, usize) {
+    let mut fence: Option<String> = None;
+    let (mut done, mut total) = (0, 0);
+    for line in body.lines() {
+        if let Some(f) = &fence {
+            if line.trim_start().starts_with(f.as_str()) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(f) = fence_start(line) {
+            fence = Some(f);
+            continue;
+        }
+        match task_state(line) {
+            Some(true) => {
+                done += 1;
+                total += 1;
+            }
+            Some(false) => total += 1,
+            None => {}
+        }
+    }
+    (done, total)
+}
+
+/// 체크 항목 줄이면 Some(완료 여부).
+pub fn task_state(line: &str) -> Option<bool> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")).or_else(|| {
+        let digits = t.chars().take_while(char::is_ascii_digit).count();
+        (digits > 0).then(|| &t[digits..]).and_then(|r| r.strip_prefix(". ").or_else(|| r.strip_prefix(") ")))
+    })?;
+    let rest = rest.trim_start_matches(' ').strip_prefix('[')?;
+    let mut ch = rest.chars();
+    let mark = ch.next()?;
+    if ch.next()? != ']' {
+        return None;
+    }
+    match mark {
+        ' ' => Some(false),
+        'x' | 'X' => Some(true),
+        _ => None,
     }
 }
 
@@ -497,5 +563,29 @@ mod tests {
         assert_eq!(cmd.title, "grub2-mkconfig -o /boot/grub2/grub.cfg");
         assert_eq!(cmd.fields["doc_title"], "RHEL GRUB 복구");
         assert_eq!(cmd.links[0].relation, "in_doc");
+    }
+
+    #[test]
+    fn counts_tasks_outside_code() {
+        let body = "- [ ] a\n- [x] b\n* [X] c\n1. [ ] d\n```\n- [ ] in code\n```\n- 보통 항목\n- [?] 아님\n";
+        assert_eq!(task_counts(body), (2, 4));
+        assert_eq!(task_state("  - [x] 들여쓴 항목"), Some(true));
+        assert_eq!(task_state("- []"), None);
+    }
+
+    #[test]
+    fn work_folder_marks_workdoc() {
+        assert!(is_in_folder("작업 기록/2026/a.md", "작업 기록/"));
+        assert!(is_in_folder("작업 기록/a.md", "작업 기록"));
+        assert!(!is_in_folder("작업 기록 old/a.md", "작업 기록/"));
+        assert!(!is_in_folder("a.md", ""));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("작업 기록")).unwrap();
+        std::fs::write(dir.path().join("작업 기록/w.md"), "# W\n- [x] 하나\n- [ ] 둘\n").unwrap();
+        let ctx = SourceContext { source_id: "vault".into(), root: dir.path().to_path_buf(), options: Default::default() };
+        let recs = ObsidianAdapter::default().read(&ctx, Path::new("작업 기록/w.md")).unwrap();
+        assert_eq!(recs[0].kind, "workdoc");
+        assert_eq!(recs[0].fields["_tasks_done"], "1");
+        assert_eq!(recs[0].fields["_tasks_total"], "2");
     }
 }

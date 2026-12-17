@@ -461,7 +461,7 @@
     var ic = a.querySelector("svg");
     return { title: a.querySelector(".st").textContent.trim(), href: a.getAttribute("href"), icon: ic ? ic.outerHTML : "", group: "이동" };
   });
-  base.unshift({ title: "새 기술 문서", href: "/a/doc-new", icon: PLUS, group: "작업", hint: "" });
+  base.unshift({ title: "기술 문서 작성", href: "/a/doc-new", icon: PLUS, group: "작업", hint: "" });
   var items = [], sel = 0, seq = 0, timer;
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function render() {
@@ -699,5 +699,40 @@
       var h = box.getAttribute("data-href") || "/search";
       location.href = h + (h.indexOf("?") >= 0 ? "&" : "?") + "q=" + encodeURIComponent(box.value.trim());
     } else if (ev.key === "Escape") { box.value = ""; box.dispatchEvent(new Event("input")); }
+  });
+})();
+
+// 문서 보기: 체크 항목을 눌러 바로 체크·해제 (원본 Markdown 의 그 줄만 바뀜)
+(function () {
+  if (location.pathname !== "/p/doc") return;
+  var uid = new URLSearchParams(location.search).get("uid");
+  if (!uid) return;
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".md input[type=checkbox]"));
+  if (!boxes.length) return;
+  function progress() {
+    var done = boxes.filter(function (b) { return b.checked; }).length;
+    document.querySelectorAll("dl.props dt").forEach(function (dt) {
+      if (dt.textContent.trim() === "진행" && dt.nextElementSibling) {
+        dt.nextElementSibling.textContent = "체크 " + done + "/" + boxes.length + " (" + Math.floor(done * 100 / boxes.length) + "%)";
+      }
+    });
+  }
+  boxes.forEach(function (b, i) {
+    b.disabled = false;
+    b.classList.add("task-live", "plain");
+    var li = b.closest("li");
+    if (li) li.classList.toggle("task-done", b.checked);
+    b.addEventListener("change", function () {
+      var body = new URLSearchParams({ uid: uid, i: String(i), done: b.checked ? "1" : "0" });
+      if (li) li.classList.toggle("task-done", b.checked);
+      b.disabled = true;
+      fetch("/a/doc-check", { method: "POST", body: body, headers: { "X-Partial": "1" } })
+        .then(function (r) {
+          b.disabled = false;
+          if (!r.ok || r.url.indexOf("msg=") >= 0) { location.href = r.url && r.url.indexOf("/p/doc") >= 0 ? r.url : location.href; return; }
+          progress();
+        })
+        .catch(function () { b.disabled = false; b.checked = !b.checked; if (li) li.classList.toggle("task-done", b.checked); alert("저장하지 못하였습니다. 연결을 확인하십시오."); });
+    });
   });
 })();

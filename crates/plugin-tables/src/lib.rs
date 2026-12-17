@@ -274,7 +274,7 @@ fn rows_of(q: &dyn Query, kind: &str) -> Result<Vec<RecordSummary>, QueryError> 
 /// 모든 표와 문서에 나오는 고객사 이름.
 fn all_customers(q: &dyn Query) -> Result<Vec<String>, QueryError> {
     let mut set = std::collections::BTreeSet::new();
-    for kind in ["device", "schedule", "incident", "doc"] {
+    for kind in ["device", "schedule", "incident", "doc", "workdoc"] {
         for r in q.list(&ListFilter { kind: Some(kind.into()), ..Default::default() }, ListOrder::Title, 2000)? {
             if let Some(c) = r.fields.get(CUSTOMER_FIELD) {
                 for part in c.split(',') {
@@ -466,6 +466,7 @@ impl PageProvider for RowPage {
                 let r = h.record;
                 let (g, href) = match r.kind.as_str() {
                     "doc" => ("기술 문서".to_string(), format!("/p/doc?uid={}", url_encode(&r.uid))),
+                    "workdoc" => ("작업 문서".to_string(), format!("/p/doc?uid={}", url_encode(&r.uid))),
                     k => (def_of(k).map(|d| d.label).unwrap_or_else(|| k.to_string()), row_href(&r.uid)),
                 };
                 if r.kind == "command" {

@@ -188,6 +188,10 @@ async fn plugin_page(
             if u.starts_with("cal:") {
                 return Some("schedule".to_string());
             }
+            if u.starts_with("doc:") {
+                // 작업 문서는 작업 문서 메뉴에 속한다
+                return a.query().get(u).ok().flatten().filter(|r| r.kind == "workdoc").map(|_| "workdoc".to_string());
+            }
             u.strip_prefix("xlsx:")?.split(':').nth(1)?.split('#').next().map(String::from)
         });
         Some(views::plugin_page(a, &page, row_kind.as_deref(), view))
@@ -581,6 +585,50 @@ mod tests {
         let status = res.status();
         let body = res.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn work_docs_new_list_check_and_edit() {
+        let (app, dir) = test_app();
+        let (s, b) = get(&app, "/a/work-new").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("name=\"prop_status\"") && b.contains("작업 전") && b.contains("특이 사항"));
+        let form = [
+            ("title", "OS 업그레이드"),
+            ("prop_customer", "가나다전자"),
+            ("prop_work_date", "2026-12-22"),
+            ("prop_status", "계획"),
+            ("sec_1", "백업 확인\n승인 메일"),
+            ("sec_2", "업그레이드 실행"),
+        ];
+        let (s, loc, _) = post(&app, "/a/work-new", &form, Some("https://ewm.test")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER, "저장 후 문서로 이동");
+        let path = dir.path().join("vault/작업 기록/2026-12-22_가나다전자_OS 업그레이드.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("work_date: 2026-12-22\n") && text.contains("## 작업 전\n\n- [ ] 백업 확인\n- [ ] 승인 메일\n"));
+
+        // 작업 문서 목록에만 보이고 기술 문서 목록에는 없음
+        let (_, b) = get(&app, "/p/workdocs").await;
+        assert!(b.contains("OS 업그레이드") && b.contains("체크 0/3") && b.contains("가나다전자"));
+        let (_, b) = get(&app, "/p/docs").await;
+        assert!(!b.contains("OS 업그레이드"));
+        // 문서 보기: 진행·한국어 속성 이름, 작업 문서 메뉴가 선택됨
+        let (_, b) = get(&app, &loc).await;
+        assert!(b.contains("체크 0/3 (0%)") && b.contains("<dt>작업일</dt>") && b.contains("<dt>상태</dt>"));
+        assert!(b.contains("class=\"on\" href=\"/p/workdocs\"") || b.contains("href=\"/p/workdocs\" class=\"on\"") || b.contains("on\" href=\"/p/workdocs"));
+
+        // 체크: 두 번째 항목만 바뀜
+        let uid = "doc:작업 기록/2026-12-22_가나다전자_OS 업그레이드.md";
+        let (s, _, _) = post(&app, "/a/doc-check", &[("uid", uid), ("i", "1"), ("done", "1")], Some("https://ewm.test")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("- [ ] 백업 확인\n- [x] 승인 메일\n"));
+        let (_, b) = get(&app, &loc).await;
+        assert!(b.contains("체크 1/3 (33%)") && b.contains("상태를 '진행 중'으로"));
+
+        // 고치기 화면은 작업 문서 속성으로
+        let (_, b) = get(&app, &format!("/a/doc-edit?uid={}", ewm_core_api::url_encode(uid))).await;
+        assert!(b.contains("name=\"prop_status\"") && b.contains("name=\"work\" value=\"1\"") && !b.contains("name=\"category\""));
     }
 
     #[tokio::test]

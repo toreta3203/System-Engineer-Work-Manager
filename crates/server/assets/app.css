@@ -830,3 +830,9 @@ input { text-overflow: ellipsis; }
 /* 통계 카드: 보조 글이 좁으면 단어 중간에서 끊지 않고 통째로 다음 줄로 */
 [data-layout="ide"] .stat { flex-wrap: wrap; row-gap: 2px; }
 [data-layout="ide"] .stat span { white-space: nowrap; }
+
+/* 문서 보기의 체크 항목 (눌러서 체크) */
+.md li:has(> input.task-live), .md li:has(> p > input.task-live) { list-style: none; }
+.md input.task-live { width: 16px; height: 16px; margin: 0 8px 0 -22px; vertical-align: -3px; accent-color: var(--accent); cursor: pointer; }
+.md li.task-done { color: var(--muted); }
+.md li.task-done > p, .md li.task-done { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }

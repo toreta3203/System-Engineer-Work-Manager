@@ -2,7 +2,7 @@
 //!
 //! Mac mini 서버(Tailscale 주소)의 화면을 그대로 띄우는 얇은 창이다. 데이터는 서버에만 있다.
 //! - 처음 실행하거나 트레이 메뉴 '서버 주소 변경'에서 주소를 바꾼다 (앱 설정 폴더의 settings.json).
-//! - 창을 닫으면 트레이로 숨는다. 트레이: 열기 / 검색 / 새 기술 문서 / 할 일 / 자동 실행 / 종료.
+//! - 창을 닫으면 트레이로 숨는다. 트레이: 열기 / 검색 / 기술 문서 작성 / 할 일 / 자동 실행 / 종료.
 //! - Ctrl+Alt+Space: 창을 열고 검색창에 커서를 둔다.
 //! - 서버 밖 링크(obsidian:// 등)는 윈도우 기본 앱으로 연다.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -184,7 +184,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
     let open = MenuItem::with_id(app, "open", "열기", true, None::<&str>)?;
     let search = MenuItem::with_id(app, "search", "검색  (Ctrl+Alt+Space)", true, None::<&str>)?;
-    let new_doc = MenuItem::with_id(app, "new_doc", "새 기술 문서", true, None::<&str>)?;
+    let new_doc = MenuItem::with_id(app, "new_doc", "기술 문서 작성", true, None::<&str>)?;
     let todo = MenuItem::with_id(app, "todo", "할 일", true, None::<&str>)?;
     let server = MenuItem::with_id(app, "server", "서버 주소 변경…", true, None::<&str>)?;
     let auto = CheckMenuItem::with_id(app, "autostart", "Windows 시작 시 자동 실행", true, autostart_on, None::<&str>)?;

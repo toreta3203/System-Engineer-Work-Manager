@@ -11,6 +11,8 @@ use crate::markdown;
 
 const ICON_HOME: &str = "M3.5 10.5 12 3.5l8.5 7M5.5 9v11.5h4.5v-6h4v6h4.5V9";
 const ICON_SEARCH: &str = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4.55-4.55";
+/// Lucide clipboard-list
+const ICON_CLIPBOARD: &str = "M9 3h6a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01";
 const ICON_DOC: &str = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6";
 const ICON_SERVER: &str = "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 7.5h.01M7 16.5h.01";
 const ICON_CAL: &str = "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4";
@@ -34,6 +36,7 @@ fn icon_for(path: &str) -> &'static str {
         "/p/t-incident" => ICON_ALERT,
         "/p/org" => ICON_FOLDER,
         "/p/todo" => ICON_TODO,
+        "/p/workdocs" => ICON_CLIPBOARD,
         _ => ICON_DOC,
     }
 }
@@ -432,7 +435,7 @@ struct PageHead {
 }
 
 fn is_primary_action(label: &str) -> bool {
-    label.starts_with("새 ") || label.ends_with(" 추가")
+    label.starts_with("새 ") || label.ends_with(" 추가") || label.ends_with(" 작성")
 }
 
 /// 목록 화면 공통 머리: 첫 동작 줄은 머리 오른쪽(주요 동작 하나)으로, '검색' 동작은 툴바 검색 칸으로,
@@ -1018,6 +1021,7 @@ pub fn plugin_page(app: &App, page: &str, row_kind: Option<&str>, view: Result<P
             // 표의 행은 그 표 메뉴에, 문서·명령어 상세는 기술 문서 메뉴에 속한다.
             ("row", Some(k)) => format!("/p/t-{k}"),
             ("todo-log", _) => "/p/todo".into(),
+            ("doc", Some("workdoc")) => "/p/workdocs".into(),
             _ => "/p/docs".into(),
         });
     match view {
@@ -1046,7 +1050,7 @@ pub fn menu(app: &App) -> String {
         .into_iter()
         .map(|n| Item { title: n.title, subtitle: None, href: Some(n.path), badge: None })
         .collect();
-    list.push(Item { title: "새 기술 문서".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/doc-new".into()), badge: None });
+    list.push(Item { title: "기술 문서 작성".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/doc-new".into()), badge: None });
     list.push(Item { title: "설정".into(), subtitle: None, href: Some("/settings".into()), badge: None });
     layout(app, "/menu", "메뉴", items(&list))
 }

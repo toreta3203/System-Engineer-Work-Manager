@@ -185,7 +185,8 @@ impl Indexer {
             }
             st.files += 1;
             let state = match entry.metadata() {
-                Ok(m) => (mtime_secs(m.modified().ok()), m.len() as i64),
+                // 밀리초: 같은 초에 같은 크기로 바뀐 파일(체크 표시 하나 바꾸기 등)도 알아챈다
+                Ok(m) => (mtime_ms(m.modified().ok()), m.len() as i64),
                 Err(e) => {
                     warnings.push(format!("[{id}] {rel_str}: 파일 정보 읽기 실패: {e}"));
                     known.remove(&rel_str);
@@ -231,6 +232,10 @@ fn rel_string(p: &Path) -> String {
 
 fn mtime_secs(t: Option<SystemTime>) -> i64 {
     t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn mtime_ms(t: Option<SystemTime>) -> i64 {
+    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn now() -> i64 {

@@ -31,6 +31,22 @@ pub const SECTIONS: &[(&str, &str, bool, u32)] = &[
     ("참고", "관련 문서 [[링크]]와 제조사(벤더) 문서를 기재합니다.", false, 3),
 ];
 
+/// 작업 문서(체크리스트형) 본문 섹션 (이름, 안내, 고정 폭 글꼴 여부, 줄 수). 앞의 세 섹션은 줄마다 체크 항목이 된다.
+pub const WORK_SECTIONS: &[(&str, &str, bool, u32)] = &[
+    ("작업 전", "작업 전에 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 6),
+    ("작업 중", "작업 단계를 순서대로 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 8),
+    ("작업 후", "작업 후 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 5),
+    ("특이 사항", "작업 중 확인한 값, 발생한 문제와 조치, 메모를 기재합니다.", false, 5),
+];
+/// 줄마다 체크 항목으로 바꾸는 작업 문서 섹션 수 (WORK_SECTIONS 앞에서부터)
+const WORK_CHECKLISTS: usize = 3;
+
+/// 작업 문서 상태
+pub const WORK_STATUSES: &[&str] = &["계획", "진행 중", "완료", "취소"];
+
+/// 작업 문서를 저장할 폴더 (원본 options `work_folder` 가 있으면 그것)
+pub const DEFAULT_WORK_FOLDER: &str = "작업 기록";
+
 /// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
 pub const CHOICE_FIELDS: &[(&str, &str)] =
     &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("tags", "태그")];
@@ -66,6 +82,8 @@ impl Plugin for AuthoringPlugin {
     fn register(&self, reg: &mut Registry) {
         reg.add_action("doc-new", Box::new(DocNew));
         reg.add_action("doc-edit", Box::new(DocEdit));
+        reg.add_action("work-new", Box::new(WorkNew));
+        reg.add_action("doc-check", Box::new(DocCheck));
         reg.add_dashboard_card(5, Box::new(QuickWriteCard));
     }
 }
@@ -149,6 +167,45 @@ fn norm(s: &str) -> String {
 
 fn section_heading(i: usize) -> String {
     format!("{}. {}", i + 1, SECTIONS[i].0)
+}
+
+type Sec = (&'static str, &'static str, bool, u32);
+
+/// 양식의 섹션 목록 (기술 문서 / 작업 문서)
+fn tpl_sections(work: bool) -> &'static [Sec] {
+    if work { WORK_SECTIONS } else { SECTIONS }
+}
+
+/// 양식 섹션의 `##` 제목. 기술 문서는 번호를 붙이고 작업 문서는 이름만.
+fn tpl_heading(work: bool, i: usize) -> String {
+    if work { WORK_SECTIONS[i].0.to_string() } else { section_heading(i) }
+}
+
+/// 섹션 제목이 작업 문서의 체크리스트 섹션인가 ("작업 중 — test-db02" 처럼 뒤에 덧붙인 것도 포함)
+fn is_checklist_heading(h: &str) -> bool {
+    let b = bare_heading(h);
+    WORK_SECTIONS[..WORK_CHECKLISTS].iter().any(|(n, ..)| b == *n || b.starts_with(&format!("{n} ")))
+}
+
+/// 체크리스트 칸: 빈 줄이 아닌 줄을 `- [ ] 내용` 으로 바꾼다. 이미 체크 항목인 줄과 들여 쓴 줄은 그대로 둔다.
+pub fn to_checklist(text: &str) -> String {
+    norm(text)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let t = l.trim();
+            let is_task = t.len() > 4 && (t.starts_with("- [") || t.starts_with("* [")) && t.as_bytes().get(4) == Some(&b']');
+            if is_task || l.starts_with(' ') || l.starts_with('\t') || t.starts_with("```") || t.starts_with('#') {
+                l.to_string()
+            } else {
+                let item = t.trim_start_matches(['-', '*', '•', '·']).trim_start();
+                let digits = item.chars().take_while(char::is_ascii_digit).count();
+                let item = if digits > 0 { item[digits..].trim_start_matches(['.', ')']).trim_start() } else { item };
+                format!("- [ ] {item}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// 섹션 제목에서 번호를 뗀 이름 ("3. 작업 절차" → "작업 절차").
@@ -243,9 +300,43 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
     fields
 }
 
-fn section_field(name: &str, i: Option<usize>, value: String) -> FormField {
-    let (code, rows, hint) = match i {
-        Some(i) => (SECTIONS[i].2, SECTIONS[i].3, Some(SECTIONS[i].1)),
+/// 작업 문서의 기본 정보·속성 칸 (새 작업 문서와 고치기가 같이 쓴다).
+fn work_meta_fields(ctx: &ActionCtx, get: &dyn Fn(&str) -> String, new: bool) -> Vec<FormField> {
+    let opts = choice_options(ctx);
+    let status = {
+        let s = get("prop_status");
+        if s.is_empty() { WORK_STATUSES[0].to_string() } else { s }
+    };
+    let mut statuses: Vec<(String, String)> = WORK_STATUSES.iter().map(|s| (s.to_string(), s.to_string())).collect();
+    if !statuses.iter().any(|(v, _)| *v == status) {
+        statuses.push((status.clone(), status.clone()));
+    }
+    let mut title = FormField::new("title", "작업명", FieldKind::Text).value(get("title")).required();
+    title = if new {
+        title.placeholder("파일 이름에도 사용됩니다")
+    } else {
+        title.help("파일 이름은 유지되며 문서 내 제목만 변경됩니다.")
+    };
+    vec![
+        group("기본 정보", true),
+        FormField::new("prop_customer", "고객사", field_kind(&opts, "customer"))
+            .value(get("prop_customer"))
+            .placeholder("선택하거나 직접 입력하십시오"),
+        title,
+        FormField::new("prop_work_date", "작업일", FieldKind::Date).value(get("prop_work_date")),
+        FormField::new("prop_target", "대상", FieldKind::Text).value(get("prop_target")).placeholder("장비 또는 호스트 이름을 입력하십시오"),
+        FormField::new("prop_status", "상태", FieldKind::Select(statuses)).value(status),
+        group("속성", false).help("작성일과 수정일은 저장 시 자동으로 입력됩니다."),
+        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분하여 입력하십시오"),
+    ]
+}
+
+/// 작업 문서 속성 키 (머리말 순서)
+const WORK_PROPS: &[&str] = &["customer", "work_date", "target", "status"];
+
+fn section_field(name: &str, sec: Option<&Sec>, value: String) -> FormField {
+    let (code, rows, hint) = match sec {
+        Some(s) => (s.2, s.3, Some(s.1)),
         None => (value.contains("```"), 8, None),
     };
     let rows = rows.max(value.lines().count() as u32 + 1).min(30);
@@ -395,7 +486,7 @@ fn fm_render(key: &str, value: &str) -> String {
             }
             s
         }
-        "created" | "updated" | "date" => format!("{key}: {}\n", value.trim()),
+        "created" | "updated" | "date" | "work_date" => format!("{key}: {}\n", value.trim()),
         _ => format!("{key}: {}\n", yq(value.trim())),
     }
 }
@@ -448,6 +539,33 @@ pub fn build_new_doc(title: &str, category: &str, props: &[(String, String)], ta
         }
     }
     md
+}
+
+/// 새 작업 문서: 머리말 + `# 작업명` + 작업 전/중/후 체크리스트 + 특이 사항.
+pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, date: &str, sections: &[String]) -> String {
+    let mut updates = vec![("title".to_string(), title.to_string())];
+    updates.extend(props.iter().cloned());
+    updates.push(("created".into(), date.into()));
+    updates.push(("updated".into(), date.into()));
+    updates.push(("tags".into(), tags.into()));
+    let mut md = format!("---\n{}---\n# {title}\n", apply_fm("", &updates));
+    for (i, (name, ..)) in WORK_SECTIONS.iter().enumerate() {
+        let raw = sections.get(i).map(String::as_str).unwrap_or("");
+        let body = if i < WORK_CHECKLISTS { to_checklist(raw) } else { norm(raw) };
+        md.push_str(&format!("\n## {name}\n\n"));
+        if !body.is_empty() {
+            md.push_str(&body);
+            md.push('\n');
+        }
+    }
+    md
+}
+
+/// 작업 문서 파일 이름: `작업일_고객사_작업명` (빈 값은 건너뜀)
+pub fn work_file_name(date: &str, customer: &str, title: &str) -> String {
+    let parts: Vec<String> =
+        [date, customer, title].iter().map(|p| safe_file_name(p)).filter(|p| !p.is_empty()).collect();
+    safe_file_name(&parts.join("_"))
 }
 
 /// 고치기 화면에서 받은 값.
@@ -722,7 +840,7 @@ impl DocNew {
         for (i, _) in SECTIONS.iter().enumerate() {
             let name = format!("sec_{}", i + 1);
             fields.push(group(&section_heading(i), i == 0));
-            fields.push(section_field(&name, Some(i), get(&name)));
+            fields.push(section_field(&name, Some(&SECTIONS[i]), get(&name)));
         }
         fields.push(ai_button());
         Ok(Form { action: "/a/doc-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/docs".into()) })
@@ -731,13 +849,13 @@ impl DocNew {
     fn page(&self, ctx: &ActionCtx, v: &Params, msg: Option<Block>) -> Result<PageView, QueryError> {
         let Some(src) = doc_source(ctx.writer) else {
             return Ok(PageView {
-                title: "새 기술 문서".into(),
+                title: "기술 문서 작성".into(),
                 blocks: vec![notice("critical", "설정에 Obsidian 원본이 없어 문서를 작성할 수 없습니다.")],
             });
         };
         let mut blocks: Vec<Block> = msg.into_iter().collect();
         blocks.push(Block::Form(self.form(ctx, &src, v)?));
-        Ok(PageView { title: "새 기술 문서".into(), blocks })
+        Ok(PageView { title: "기술 문서 작성".into(), blocks })
     }
 }
 
@@ -802,6 +920,185 @@ impl ActionProvider for DocNew {
 
 // ---------------------------------------------------------------------------
 
+struct WorkNew;
+
+fn work_folder(src: &WritableSource) -> String {
+    clean_folder(src.options.get("work_folder").map(String::as_str).unwrap_or(DEFAULT_WORK_FOLDER))
+}
+
+impl WorkNew {
+    fn page(&self, ctx: &ActionCtx, v: &Params, msg: Option<Block>) -> Result<PageView, QueryError> {
+        let Some(src) = doc_source(ctx.writer) else {
+            return Ok(PageView {
+                title: "작업 문서 작성".into(),
+                blocks: vec![notice("critical", "설정에 Obsidian 원본이 없어 문서를 작성할 수 없습니다.")],
+            });
+        };
+        let mut v = v.clone();
+        v.entry("prop_work_date".into()).or_insert_with(today);
+        let get = |k: &str| v.get(k).cloned().unwrap_or_default();
+        let mut fields = work_meta_fields(ctx, &get, true);
+        for (i, sec) in WORK_SECTIONS.iter().enumerate() {
+            let name = format!("sec_{}", i + 1);
+            fields.push(group(sec.0, i < WORK_CHECKLISTS));
+            fields.push(section_field(&name, Some(sec), get(&name)));
+        }
+        fields.push(ai_button());
+        let mut blocks: Vec<Block> = msg.into_iter().collect();
+        blocks.push(Block::Text(format!("'{}/' 폴더에 '작업일_고객사_작업명.md' 이름으로 저장됩니다.", work_folder(&src))));
+        blocks.push(Block::Form(Form { action: "/a/work-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/workdocs".into()) }));
+        Ok(PageView { title: "작업 문서 작성".into(), blocks })
+    }
+}
+
+impl ActionProvider for WorkNew {
+    fn render(&self, ctx: &ActionCtx, params: &Params) -> Result<PageView, QueryError> {
+        self.page(ctx, params, None)
+    }
+
+    fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
+        let Some(src) = doc_source(ctx.writer) else {
+            return Ok(ActionResult::Page(self.page(ctx, form, None)?));
+        };
+        let get = |k: &str| form.get(k).cloned().unwrap_or_default();
+        let title = get("title").trim().to_string();
+        let step = form.get(STEP).map(String::as_str).unwrap_or("");
+        if step == "edit" {
+            return Ok(ActionResult::Page(self.page(ctx, form, None)?));
+        }
+        let name = work_file_name(get("prop_work_date").trim(), get("prop_customer").trim(), &title);
+        if safe_file_name(&title).is_empty() {
+            return Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", "작업명을 입력하십시오.")))?));
+        }
+        let folder = work_folder(&src);
+        let rel = if folder.is_empty() { format!("{name}.md") } else { format!("{folder}/{name}.md") };
+        let props: Vec<(String, String)> = WORK_PROPS.iter().map(|k| (k.to_string(), get(&format!("prop_{k}")))).collect();
+        let sections: Vec<String> = (1..=WORK_SECTIONS.len()).map(|i| get(&format!("sec_{i}"))).collect();
+        let md = build_new_work_doc(&title, &props, &get("tags"), &today(), &sections);
+        let md = match step {
+            "ai" => {
+                let Some(p) = ctx.polisher else {
+                    return Ok(ActionResult::Page(self.page(ctx, form, Some(no_polisher_notice()))?));
+                };
+                return Ok(ActionResult::Page(match polish_doc(p, &md) {
+                    Ok(polished) => preview_page(&title, "/a/work-new", form, &md, &polished, "/p/workdocs".into()),
+                    Err(e) => self.page(ctx, form, Some(notice("critical", format!("AI 정리에 실패하였습니다: {e}"))))?,
+                }));
+            }
+            "save_ai" => form.get(POLISHED).map(|p| p.replace("\r\n", "\n")).filter(|p| !p.trim().is_empty()).unwrap_or(md),
+            _ => md,
+        };
+        match ctx.writer.write(&src.id, &rel, md.as_bytes(), None) {
+            Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&format!("doc:{rel}"))) }),
+            Err(WriteError::AlreadyExists(_)) => Ok(ActionResult::Page(self.page(
+                ctx,
+                form,
+                Some(notice("warning", format!("'{rel}' 파일이 이미 존재합니다. 작업명 또는 작업일을 변경하십시오."))),
+            )?)),
+            Err(e) => Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", format!("저장하지 못하였습니다: {e}"))))?)),
+        }
+    }
+}
+
+/// 문서 보기에서 체크 항목을 누르면 원본의 그 줄만 `[ ]` ↔ `[x]` 로 바꾼다 (백업·충돌 확인은 코어).
+struct DocCheck;
+
+/// 본문에서 `index` 번째(0부터) 체크 항목 줄의 표시를 바꾼다. 머리말과 코드 블록 안은 세지 않는다.
+pub fn set_task(text: &str, index: usize, done: bool) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut n = 0;
+    let mut fence: Option<(char, usize)> = None;
+    let mut in_fm = text.starts_with("---\n") || text.starts_with("---\r\n");
+    let mut first = true;
+    let mut hit = false;
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if in_fm {
+            if !first && bare == "---" {
+                in_fm = false;
+            }
+            first = false;
+            out.push_str(line);
+            continue;
+        }
+        first = false;
+        if let Some((c, k)) = fence {
+            if fence_marker(bare).is_some_and(|(c2, k2)| c2 == c && k2 >= k) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if let Some(f) = fence_marker(bare) {
+            fence = Some(f);
+            out.push_str(line);
+            continue;
+        }
+        if let Some(pos) = task_mark_pos(bare) {
+            if n == index {
+                let mut l = line.to_string();
+                l.replace_range(pos..pos + 1, if done { "x" } else { " " });
+                out.push_str(&l);
+                hit = true;
+            } else {
+                out.push_str(line);
+            }
+            n += 1;
+            continue;
+        }
+        out.push_str(line);
+    }
+    hit.then_some(out)
+}
+
+/// 체크 항목 줄이면 `[` 다음 글자(표시)의 바이트 위치.
+fn task_mark_pos(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start().len();
+    let t = &line[indent..];
+    let after = if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+        2
+    } else {
+        let d = t.chars().take_while(char::is_ascii_digit).count();
+        if d > 0 && (t[d..].starts_with(". ") || t[d..].starts_with(") ")) { d + 2 } else { return None }
+    };
+    let rest = &t[after..];
+    let sp = rest.len() - rest.trim_start_matches(' ').len();
+    let r = &rest[sp..];
+    let b = r.as_bytes();
+    if b.len() >= 3 && b[0] == b'[' && b[2] == b']' && matches!(b[1], b' ' | b'x' | b'X') {
+        Some(indent + after + sp + 1)
+    } else {
+        None
+    }
+}
+
+impl ActionProvider for DocCheck {
+    fn render(&self, _ctx: &ActionCtx, _params: &Params) -> Result<PageView, QueryError> {
+        Ok(PageView { title: "체크 항목".into(), blocks: vec![notice("warning", "문서 화면에서 체크 항목을 누르십시오.")] })
+    }
+
+    fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
+        let uid = form.get("uid").cloned().unwrap_or_default();
+        let back = format!("/p/doc?uid={}", url_encode(&uid));
+        let fail = |m: &str| Ok(ActionResult::Saved { redirect: format!("{back}&msg={}", url_encode(m)) });
+        let Some(rec) = locate(ctx, &uid)? else { return fail("문서를 찾을 수 없습니다.") };
+        let Ok(index) = form.get("i").map(String::as_str).unwrap_or("").parse::<usize>() else { return fail("잘못된 요청입니다.") };
+        let done = form.get("done").is_some_and(|v| v == "1");
+        let (data, version) = ctx.writer.read(&rec.source.source_id, &rec.source.path).map_err(err)?;
+        let text = String::from_utf8_lossy(&data).to_string();
+        let Some(new) = set_task(&text, index, done) else {
+            return fail("체크 항목을 찾지 못하였습니다. 화면을 새로고침한 후 다시 시도하십시오.");
+        };
+        if new == text {
+            return Ok(ActionResult::Saved { redirect: back });
+        }
+        match ctx.writer.write(&rec.source.source_id, &rec.source.path, new.as_bytes(), Some(&version)) {
+            Ok(_) => Ok(ActionResult::Saved { redirect: back }),
+            Err(e) => fail(&format!("저장하지 못하였습니다: {e}")),
+        }
+    }
+}
+
 struct DocEdit;
 
 fn edit_url(uid: &str, raw: bool) -> String {
@@ -830,9 +1127,11 @@ impl DocEdit {
     }
 
     /// `##` 섹션을 토글로 나눈 화면.
+    #[allow(clippy::too_many_arguments)]
     fn section_page(
         &self,
         ctx: &ActionCtx,
+        work: bool,
         title: &str,
         uid: &str,
         version: &FileVersion,
@@ -847,10 +1146,16 @@ impl DocEdit {
             let t = fm_get(&parts, "title");
             if t.is_empty() { parts.h1.clone().unwrap_or_else(|| title.to_string()) } else { t }
         });
-        meta.insert("category".into(), fm_get(&parts, "category"));
         meta.insert("tags".into(), fm_get(&parts, "tags"));
-        for (k, _) in properties(&src) {
-            meta.insert(format!("prop_{k}"), fm_get(&parts, &k));
+        if work {
+            for k in WORK_PROPS {
+                meta.insert(format!("prop_{k}"), fm_get(&parts, k));
+            }
+        } else {
+            meta.insert("category".into(), fm_get(&parts, "category"));
+            for (k, _) in properties(&src) {
+                meta.insert(format!("prop_{k}"), fm_get(&parts, &k));
+            }
         }
         let pick = |k: &str, orig: String| over.and_then(|o| o.get(k).cloned()).unwrap_or(orig);
         let get = |k: &str| pick(k, meta.get(k).cloned().unwrap_or_default());
@@ -858,22 +1163,31 @@ impl DocEdit {
             FormField::new("uid", "", FieldKind::Hidden).value(uid),
             FormField::new("version", "", FieldKind::Hidden).value(&version.0),
             FormField::new("n", "", FieldKind::Hidden).value(parts.sections.len().to_string()),
+            FormField::new("work", "", FieldKind::Hidden).value(if work { "1" } else { "" }),
         ];
-        fields.extend(meta_fields(ctx, &src, &get, None));
+        let tpl = tpl_sections(work);
+        if work {
+            fields.extend(work_meta_fields(ctx, &get, false));
+        } else {
+            fields.extend(meta_fields(ctx, &src, &get, None));
+        }
+        let find = |h: &str| {
+            let b = bare_heading(h);
+            tpl.iter().find(|(name, ..)| b == *name || (work && b.starts_with(&format!("{name} "))))
+        };
         for (i, (h, _, content)) in parts.sections.iter().enumerate() {
-            let t = SECTIONS.iter().position(|(name, ..)| *name == bare_heading(h));
-            fields.push(group(h, i == 0));
-            fields.push(section_field(&format!("s_{i}"), t, pick(&format!("s_{i}"), content.clone())));
+            fields.push(group(h, i == 0 || (work && is_checklist_heading(h))));
+            fields.push(section_field(&format!("s_{i}"), find(h), pick(&format!("s_{i}"), content.clone())));
         }
         let mut added = 0;
-        for (t, (name, ..)) in SECTIONS.iter().enumerate() {
-            if parts.sections.iter().any(|(h, ..)| bare_heading(h) == *name) {
+        for (t, sec) in tpl.iter().enumerate() {
+            if parts.sections.iter().any(|(h, ..)| find(h).is_some_and(|f| f.0 == sec.0)) {
                 continue;
             }
-            let h = section_heading(t);
+            let h = tpl_heading(work, t);
             fields.push(group(&format!("{h} · 추가"), false).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
             fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
-            fields.push(section_field(&format!("a_{added}"), Some(t), pick(&format!("a_{added}"), String::new())));
+            fields.push(section_field(&format!("a_{added}"), Some(sec), pick(&format!("a_{added}"), String::new())));
             added += 1;
         }
         fields.push(FormField::new("na", "", FieldKind::Hidden).value(added.to_string()));
@@ -897,9 +1211,16 @@ impl DocEdit {
 
 fn edit_input(form: &Params, src: &WritableSource) -> EditInput {
     let get = |k: &str| form.get(k).cloned().unwrap_or_default();
-    let mut meta = vec![("title".to_string(), get("title")), ("category".to_string(), get("category"))];
-    for (k, _) in properties(src) {
-        meta.push((k.clone(), get(&format!("prop_{k}"))));
+    let mut meta = vec![("title".to_string(), get("title"))];
+    if get("work") == "1" {
+        for k in WORK_PROPS {
+            meta.push((k.to_string(), get(&format!("prop_{k}"))));
+        }
+    } else {
+        meta.push(("category".to_string(), get("category")));
+        for (k, _) in properties(src) {
+            meta.push((k.clone(), get(&format!("prop_{k}"))));
+        }
     }
     meta.push(("tags".into(), get("tags")));
     let n: usize = get("n").parse().unwrap_or(0).min(500);
@@ -912,8 +1233,25 @@ fn edit_input(form: &Params, src: &WritableSource) -> EditInput {
     }
 }
 
+/// 작업 문서: 고친 체크리스트 섹션의 새 줄을 체크 항목으로 바꾼다 (고치지 않은 섹션은 원문 그대로).
+fn work_checklists(original: &str, input: &mut EditInput) {
+    let parts = split_doc(original);
+    for (i, (h, _, content)) in parts.sections.iter().enumerate() {
+        if let Some(s) = input.sections.get_mut(i) {
+            if is_checklist_heading(h) && norm(s) != *content {
+                *s = to_checklist(s);
+            }
+        }
+    }
+    for (h, c) in input.added.iter_mut() {
+        if is_checklist_heading(h) {
+            *c = to_checklist(c);
+        }
+    }
+}
+
 fn locate(ctx: &ActionCtx, uid: &str) -> Result<Option<Record>, QueryError> {
-    Ok(ctx.query.get(uid)?.filter(|r| r.kind == "doc"))
+    Ok(ctx.query.get(uid)?.filter(|r| r.kind == "doc" || r.kind == "workdoc"))
 }
 
 impl ActionProvider for DocEdit {
@@ -927,7 +1265,7 @@ impl ActionProvider for DocEdit {
         if params.get("raw").is_some_and(|v| v == "1") {
             return Ok(self.raw_page(&rec.title, &uid, &version, &text, vec![], vec![]));
         }
-        self.section_page(ctx, &rec.title, &uid, &version, &text, None, None)
+        self.section_page(ctx, rec.kind == "workdoc", &rec.title, &uid, &version, &text, None, None)
     }
 
     fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
@@ -964,7 +1302,7 @@ impl ActionProvider for DocEdit {
                 let (data, current) = ctx.writer.read(sid, path).map_err(err)?;
                 let text = String::from_utf8_lossy(&data).to_string();
                 if raw.is_none() && step == "edit" {
-                    return Ok(ActionResult::Page(self.section_page(ctx, &rec.title, &uid, &version, &text, Some(form), None)?));
+                    return Ok(ActionResult::Page(self.section_page(ctx, rec.kind == "workdoc", &rec.title, &uid, &version, &text, Some(form), None)?));
                 }
                 if raw.is_some() && step == "edit" {
                     return Ok(ActionResult::Page(self.raw_page(&rec.title, &uid, &version, raw.unwrap(), vec![], vec![])));
@@ -974,12 +1312,18 @@ impl ActionProvider for DocEdit {
                     // 고친 내용을 먼저 반영한 문서를 정리한다 (안 고쳤으면 원문 그대로)
                     let draft = match raw {
                         Some(c) => c.replace("\r\n", "\n"),
-                        None => apply_edit(&text, &edit_input(form, &src), &today()).unwrap_or_else(|| text.clone()),
+                        None => {
+                            let mut input = edit_input(form, &src);
+                            if rec.kind == "workdoc" {
+                                work_checklists(&text, &mut input);
+                            }
+                            apply_edit(&text, &input, &today()).unwrap_or_else(|| text.clone())
+                        }
                     };
                     let back = |m: Block| -> Result<PageView, QueryError> {
                         match raw {
                             Some(c) => Ok(self.raw_page(&rec.title, &uid, &version, c, vec![m], vec![])),
-                            None => self.section_page(ctx, &rec.title, &uid, &version, &text, Some(form), Some(m)),
+                            None => self.section_page(ctx, rec.kind == "workdoc", &rec.title, &uid, &version, &text, Some(form), Some(m)),
                         }
                     };
                     let Some(p) = ctx.polisher else { return Ok(ActionResult::Page(back(no_polisher_notice())?)) };
@@ -994,7 +1338,10 @@ impl ActionProvider for DocEdit {
                     }));
                 }
                 let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
-                let input = edit_input(form, &src);
+                let mut input = edit_input(form, &src);
+                if rec.kind == "workdoc" {
+                    work_checklists(&text, &mut input);
+                }
                 if current != version {
                     // 내 수정본을 지금 원본 위에 다시 만들어 전체 편집 화면으로 보여 준다
                     let mine = rebuild_full(&text, &input);
@@ -1071,7 +1418,7 @@ impl DashboardCardProvider for QuickWriteCard {
         Ok(Card {
             title: "빠른 작성".into(),
             content: CardContent::List(vec![Item {
-                title: "새 기술 문서".into(),
+                title: "기술 문서 작성".into(),
                 subtitle: Some("Obsidian 보관함에 저장".into()),
                 href: Some("/a/doc-new".into()),
                 badge: None,
@@ -1233,5 +1580,54 @@ mod tests {
         assert_eq!(properties(&src), vec![("customer".into(), "고객사".into()), ("ticket".into(), "ticket".into())]);
         assert_eq!(bare_heading("3. 작업 절차"), "작업 절차");
         assert_eq!(today().len(), 10);
+    }
+
+    #[test]
+    fn checklist_lines_become_tasks() {
+        let got = to_checklist("백업 확인\n- 승인 메일\n\n1. 서비스 중지\n- [x] 이미 완료\n  들여 쓴 메모");
+        assert_eq!(got, "- [ ] 백업 확인\n- [ ] 승인 메일\n- [ ] 서비스 중지\n- [x] 이미 완료\n  들여 쓴 메모");
+        assert_eq!(to_checklist(""), "");
+        assert!(is_checklist_heading("작업 중 — test-db02"));
+        assert!(!is_checklist_heading("특이 사항"));
+    }
+
+    #[test]
+    fn new_work_doc_and_file_name() {
+        let props = vec![("customer".to_string(), "KCB".to_string()), ("work_date".into(), "2026-12-22".into()), ("status".into(), "계획".into())];
+        let md = build_new_work_doc("OS 업그레이드", &props, "정기점검", "2026-12-18", &["백업\n승인".into(), "업그레이드".into(), String::new(), "메모".into()]);
+        assert!(md.starts_with("---\ntitle: \"OS 업그레이드\"\ncustomer: \"KCB\"\nwork_date: 2026-12-22\nstatus: \"계획\"\n"));
+        assert!(md.contains("## 작업 전\n\n- [ ] 백업\n- [ ] 승인\n"));
+        assert!(md.contains("## 작업 중\n\n- [ ] 업그레이드\n"));
+        assert!(md.contains("## 작업 후\n\n\n## 특이 사항\n\n메모\n"));
+        assert_eq!(work_file_name("2026-12-22", "KCB", "OS/업그레이드"), "2026-12-22_KCB_OS-업그레이드");
+        assert_eq!(work_file_name("", "", "점검"), "점검");
+    }
+
+    #[test]
+    fn set_task_toggles_nth_item_only() {
+        let text = "---\ntitle: \"- [ ] 머리말\"\n---\n# T\n- [ ] a\n```\n- [ ] 코드\n```\n  * [x] b\n3. [ ] c\n";
+        let t = set_task(text, 0, true).unwrap();
+        assert!(t.contains("- [x] a\n") && t.contains("- [ ] 코드") && t.contains("title: \"- [ ] 머리말\""));
+        let t = set_task(text, 1, false).unwrap();
+        assert!(t.contains("  * [ ] b\n"));
+        let t = set_task(text, 2, true).unwrap();
+        assert!(t.contains("3. [x] c\n"));
+        assert!(set_task(text, 3, true).is_none());
+    }
+
+    #[test]
+    fn work_edit_converts_only_changed_checklists() {
+        let orig = build_new_work_doc("T", &[], "", "2026-12-18", &["a".into(), "메모 줄".into(), String::new(), String::new()]);
+        let parts = split_doc(&orig);
+        let mut input = EditInput {
+            meta: vec![],
+            pre: parts.pre.clone(),
+            sections: parts.sections.iter().map(|(_, _, c)| c.clone()).collect(),
+            added: vec![],
+        };
+        input.sections[0] = "- [ ] a\n새 항목".into();
+        work_checklists(&orig, &mut input);
+        assert_eq!(input.sections[0], "- [ ] a\n- [ ] 새 항목");
+        assert_eq!(input.sections[1], "- [ ] 메모 줄");
     }
 }

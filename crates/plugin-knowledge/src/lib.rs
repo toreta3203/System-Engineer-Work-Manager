@@ -1,7 +1,7 @@
 //! 기술 문서 플러그인.
 //!
 //! 코어 API(`ewm-core-api`)에만 의존한다. HTML을 모르고 화면 조각(`PageView`, `Card`)만 돌려준다.
-//! 메뉴: 기술 문서 (`/p/docs`), 명령어 모아보기 (`/p/commands`), 문서 보기 (`/p/doc?uid=`).
+//! 메뉴: 기술 문서 (`/p/docs`), 작업 문서 (`/p/workdocs`), 명령어 모아보기 (`/p/commands`), 문서 보기 (`/p/doc?uid=`).
 
 use ewm_core_api::*;
 
@@ -27,6 +27,13 @@ impl Plugin for KnowledgePlugin {
             detail_href: "/p/doc?uid={uid}".into(),
             search_tab: true,
         });
+        reg.add_menu(MenuItem { title: "작업 문서".into(), path: "/p/workdocs".into(), order: 21, mobile_tab: false });
+        reg.add_kind(KindInfo {
+            kind: "workdoc".into(),
+            label: "작업 문서".into(),
+            detail_href: "/p/doc?uid={uid}".into(),
+            search_tab: true,
+        });
         reg.add_kind(KindInfo {
             kind: "command".into(),
             label: "명령어".into(),
@@ -35,6 +42,7 @@ impl Plugin for KnowledgePlugin {
         });
         reg.add_page("docs", Box::new(DocsPage));
         reg.add_page("doc", Box::new(DocPage));
+        reg.add_page("workdocs", Box::new(WorkDocsPage));
         reg.add_page("command", Box::new(CommandPage));
         reg.add_page("commands", Box::new(CommandsPage));
         reg.add_dashboard_card(10, Box::new(DocCountCard));
@@ -103,7 +111,7 @@ impl PageProvider for DocsPage {
 
         let new_href = if folder.is_empty() { "/a/doc-new".to_string() } else { format!("/a/doc-new?folder={}", url_encode(folder)) };
         let mut blocks = vec![
-            Block::Actions(vec![("새 문서".into(), new_href), ("문서 검색".into(), "/search?kind=doc".into())]),
+            Block::Actions(vec![("기술 문서 작성".into(), new_href), ("문서 검색".into(), "/search?kind=doc".into())]),
             docs_tabs(false),
         ];
 
@@ -153,6 +161,111 @@ impl PageProvider for DocsPage {
     }
 }
 
+/// 체크 항목 진행 (완료, 전체). 체크 항목이 없으면 None.
+fn task_progress(fields: &std::collections::BTreeMap<String, String>) -> Option<(usize, usize)> {
+    let total: usize = fields.get("_tasks_total")?.parse().ok()?;
+    let done: usize = fields.get("_tasks_done").and_then(|d| d.parse().ok()).unwrap_or(0);
+    (total > 0).then_some((done, total))
+}
+
+fn work_item(r: &RecordSummary) -> Item {
+    let f = &r.fields;
+    let mut sub: Vec<String> = Vec::new();
+    for k in ["work_date", "customer", "target"] {
+        if let Some(v) = f.get(k).filter(|v| !v.trim().is_empty()) {
+            sub.push(v.trim().to_string());
+        }
+    }
+    if let Some((d, t)) = task_progress(f) {
+        sub.push(format!("체크 {d}/{t}"));
+    }
+    Item {
+        title: r.title.clone(),
+        subtitle: (!sub.is_empty()).then(|| sub.join(" · ")),
+        href: Some(doc_href(&r.uid)),
+        badge: f.get("status").filter(|s| !s.trim().is_empty()).cloned(),
+    }
+}
+
+/// 작업 문서 목록: 작업 문서 폴더의 문서만 (고객사·상태 거르기, 작업일순/최근 수정순).
+struct WorkDocsPage;
+
+impl PageProvider for WorkDocsPage {
+    fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
+        let customer = params.get("customer").map(String::as_str).unwrap_or("");
+        let status = params.get("status").map(String::as_str).unwrap_or("");
+        let sort = params.get("sort").map(String::as_str).unwrap_or("date");
+        let base = "/p/workdocs";
+        let all = q.list(&ListFilter { kind: Some("workdoc".into()), ..Default::default() }, ListOrder::RecentlyUpdated, 2000)?;
+
+        let mut blocks = vec![Block::Actions(vec![
+            ("작업 문서 작성".into(), "/a/work-new".into()),
+            ("작업 문서 검색".into(), "/search?kind=workdoc".into()),
+        ])];
+
+        let count_by = |key: &str| {
+            let mut m: std::collections::BTreeMap<String, usize> = Default::default();
+            for r in &all {
+                if let Some(v) = r.fields.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                    *m.entry(v.to_string()).or_default() += 1;
+                }
+            }
+            m
+        };
+        let customers = count_by("customer");
+        if !customers.is_empty() {
+            let mut chips = vec![("전체".to_string(), chip_href(base, &[("status", status), ("sort", sort)]), customer.is_empty())];
+            for (c, n) in customers {
+                let href = chip_href(base, &[("customer", &c), ("status", status), ("sort", sort)]);
+                chips.push((format!("{c} {n}"), href, c == customer));
+            }
+            blocks.push(Block::Heading("고객사".into()));
+            blocks.push(Block::Chips(chips));
+        }
+        let statuses = count_by("status");
+        if !statuses.is_empty() {
+            let order = ["계획", "진행 중", "완료", "취소"];
+            let mut list: Vec<(String, usize)> = statuses.into_iter().collect();
+            list.sort_by_key(|(s, _)| order.iter().position(|o| o == s).unwrap_or(order.len()));
+            let mut chips = vec![("전체".to_string(), chip_href(base, &[("customer", customer), ("sort", sort)]), status.is_empty())];
+            for (st, n) in list {
+                let href = chip_href(base, &[("customer", customer), ("status", &st), ("sort", sort)]);
+                chips.push((format!("{st} {n}"), href, st == status));
+            }
+            blocks.push(Block::Heading("상태".into()));
+            blocks.push(Block::Chips(chips));
+        }
+        blocks.push(Block::Chips(vec![
+            ("작업일순".into(), chip_href(base, &[("customer", customer), ("status", status)]), sort != "recent"),
+            ("최근 수정순".into(), chip_href(base, &[("customer", customer), ("status", status), ("sort", "recent")]), sort == "recent"),
+        ]));
+
+        let mut docs: Vec<&RecordSummary> = all
+            .iter()
+            .filter(|r| customer.is_empty() || r.fields.get("customer").is_some_and(|c| c.trim() == customer))
+            .filter(|r| status.is_empty() || r.fields.get("status").is_some_and(|s| s.trim() == status))
+            .collect();
+        if sort != "recent" {
+            // 작업일 최신순 (작업일이 없으면 뒤로), 같으면 최근 수정순
+            docs.sort_by(|a, b| {
+                let d = |r: &RecordSummary| r.fields.get("work_date").cloned().unwrap_or_default();
+                d(b).cmp(&d(a)).then(b.updated_at.cmp(&a.updated_at))
+            });
+        }
+        blocks.push(Block::Heading(format!("작업 문서 {}개", docs.len())));
+        if docs.is_empty() {
+            blocks.push(Block::Text(if all.is_empty() {
+                "아직 작업 문서가 없습니다. '작업 문서 작성'으로 첫 문서를 작성하십시오.".into()
+            } else {
+                "조건에 맞는 작업 문서가 없습니다.".into()
+            }));
+        } else {
+            blocks.push(Block::Items(docs.into_iter().map(work_item).collect()));
+        }
+        Ok(PageView { title: "작업 문서".into(), blocks })
+    }
+}
+
 struct DocPage;
 
 const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
@@ -168,6 +281,9 @@ const PROPERTY_LABELS: &[(&str, &str)] = &[
     ("created", "작성일"),
     ("updated", "수정일"),
     ("date", "작업일"),
+    ("work_date", "작업일"),
+    ("status", "상태"),
+    ("target", "대상"),
     ("title", "제목"),
     ("version", "버전"),
 ];
@@ -204,8 +320,12 @@ impl PageProvider for DocPage {
             actions.push(("Obsidian에서 열기".to_string(), url.clone()));
         }
         actions.push(("수정".into(), format!("/a/doc-edit?uid={}", url_encode(&doc.uid))));
-        actions.push(("목록으로".into(), "/p/docs".into()));
+        let work = doc.kind == "workdoc";
+        actions.push(("목록으로".into(), if work { "/p/workdocs".into() } else { "/p/docs".into() }));
         blocks.push(Block::Actions(actions));
+        if let Some(m) = params.get("msg").filter(|m| !m.is_empty()) {
+            blocks.push(Block::Notice { tone: "warning".into(), text: m.clone() });
+        }
 
         let mut props = vec![("위치".to_string(), doc.source.path.clone())];
         props.push(("수정".into(), relative_time(doc.updated_at, now)));
@@ -216,6 +336,16 @@ impl PageProvider for DocPage {
         for (k, v) in &doc.fields {
             if !HIDDEN_FIELDS.contains(&k.as_str()) && !k.starts_with('_') {
                 props.push((property_label(k, labels), v.clone()));
+            }
+        }
+        if let Some((d, t)) = task_progress(&doc.fields) {
+            props.insert(1, ("진행".into(), format!("체크 {d}/{t} ({}%)", d * 100 / t)));
+            let status = doc.fields.get("status").map(|s| s.trim()).unwrap_or("");
+            if work && status == "계획" && d > 0 {
+                blocks.push(Block::Notice {
+                    tone: "info".into(),
+                    text: "체크가 시작되었습니다. 상태를 '진행 중'으로 바꾸려면 '수정'을 누르십시오.".into(),
+                });
             }
         }
         if let Some(err) = doc.fields.get("properties_error") {
@@ -232,7 +362,7 @@ impl PageProvider for DocPage {
         let linked: Vec<Item> = q
             .linked(&doc.uid)?
             .iter()
-            .filter(|r| r.kind == "doc")
+            .filter(|r| r.kind == "doc" || r.kind == "workdoc")
             .map(|r| doc_item(r, now))
             .collect();
         if !linked.is_empty() {
@@ -289,7 +419,7 @@ impl PageProvider for CommandsPage {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
         let tag = params.get("tag").map(String::as_str).unwrap_or("");
         let mut blocks = vec![
-            Block::Actions(vec![("새 문서".into(), "/a/doc-new".into()), ("명령어 검색".into(), "/search?kind=command".into())]),
+            Block::Actions(vec![("기술 문서 작성".into(), "/a/doc-new".into()), ("명령어 검색".into(), "/search?kind=command".into())]),
             docs_tabs(true),
         ];
         let tags = q.tags("command")?;
@@ -414,6 +544,9 @@ mod tests {
         assert!(reg.pages.contains_key("commands"));
         assert_eq!(reg.kind("doc").unwrap().detail_href, "/p/doc?uid={uid}");
         assert_eq!(reg.dashboard_cards.len(), 3);
+        assert_eq!(reg.menus[1].path, "/p/workdocs");
+        assert!(reg.pages.contains_key("workdocs"));
+        assert_eq!(reg.kind("workdoc").unwrap().label, "작업 문서");
     }
 
     #[test]
