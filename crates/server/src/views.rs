@@ -114,7 +114,6 @@ pub fn layout_head(app: &App, current: &str, title: &str, count: Option<usize>, 
                             a.sitem.on[is_active(current, &n.path)] href=(n.path) aria-current=[is_active(current, &n.path).then_some("page")] {
                                 (icon(icon_for(&n.path)))
                                 span.st { (n.title) }
-                                @if let Some(c) = nav_count(app, &n.path) { span.badge { (c) } }
                             }
                         }
                         div.side-label { "관리" }
@@ -146,18 +145,6 @@ pub fn layout_head(app: &App, current: &str, title: &str, count: Option<usize>, 
         }
     }
     .into_string()
-}
-
-/// 사이드바 항목 오른쪽 개수
-fn nav_count(app: &App, path: &str) -> Option<usize> {
-    let kind = match path {
-        "/p/docs" => "doc",
-        "/p/todo" => "todo",
-        "/p/t-device" => "device",
-        "/p/t-incident" => "incident",
-        _ => return None,
-    };
-    app.query().count(Some(kind)).ok().filter(|n| *n > 0)
 }
 
 /// IDE 배치 하단 상태 표시줄
