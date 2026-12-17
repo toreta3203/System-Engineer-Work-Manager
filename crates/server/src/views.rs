@@ -767,6 +767,27 @@ fn info_button(help: &str) -> Markup {
     html! { button.info type="button" title=(help) aria-label="설명 보기" aria-expanded="false" { "i" } }
 }
 
+/// 선택지 자동완성 칸 (Suggest·Choices 공통). 치면 맞는 선택지가 아래 목록에 걸러지고,
+/// Tab/↓ 로 후보로 옮겨 Enter 로 넣는다. 동작은 app.js 의 combobox.
+fn combo(fd: &FormField, options: &[String], multi: bool) -> Markup {
+    let id = format!("ch-{}", fd.name);
+    html! {
+        span.combo {
+            input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                placeholder=[fd.placeholder.as_deref()] autocomplete="off" autocapitalize="off" spellcheck="false"
+                role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls=(id)
+                data-choices=(id) data-multi[multi];
+            @if !options.is_empty() {
+                ul.combo-list id=(id) role="listbox" hidden {
+                    @for (i, o) in options.iter().enumerate() {
+                        li role="option" id=(format!("{id}-{i}")) tabindex="-1" data-v=(o) { (o) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn form_field(fd: &FormField) -> Markup {
     html! {
         @if fd.kind == FieldKind::Hidden {
@@ -794,25 +815,11 @@ fn form_field(fd: &FormField) -> Markup {
                     FieldKind::Code(rows) => textarea.code name=(fd.name) rows=(rows) required[fd.required]
                         placeholder=[fd.placeholder.as_deref()]
                         spellcheck="false" autocapitalize="off" autocorrect="off" { (if fd.value.starts_with('\n') { "\n" } else { "" }) (fd.value) },
-                    FieldKind::Suggest(opts) => {
-                        input type="text" name=(fd.name) value=(fd.value) required[fd.required]
-                            placeholder=[fd.placeholder.as_deref()] list=(format!("dl-{}", fd.name)) autocomplete="off";
-                        datalist id=(format!("dl-{}", fd.name)) { @for o in opts { option value=(o) {} } }
-                    },
+                    FieldKind::Suggest(opts) => (combo(fd, opts, false)),
                     FieldKind::Select(opts) => select name=(fd.name) required[fd.required] {
                         @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
                     },
-                    FieldKind::Choices { options, multi } => {
-                        @let id = format!("ch-{}", fd.name);
-                        input type="text" name=(fd.name) value=(fd.value) required[fd.required]
-                            placeholder=[fd.placeholder.as_deref()] autocomplete="off" autocapitalize="off"
-                            data-choices=(id) data-multi[*multi];
-                        @if !options.is_empty() {
-                            div.choices id=(id) hidden {
-                                @for o in options { button.chip type="button" data-v=(o) { (o) } }
-                            }
-                        }
-                    },
+                    FieldKind::Choices { options, multi } => (combo(fd, options, *multi)),
                     FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) | FieldKind::Submit(_) => {},
                 }
                 @if let Some(h) = &fd.help {

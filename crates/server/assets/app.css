@@ -791,3 +791,15 @@ main [hidden] { display: none !important; }
 /* 빈 상태: 툴바 바로 아래 안내 한 줄은 가운데 정렬된 빈 상자로 */
 main > .ftoolbar + p.muted, main > .tsearch-none + p.muted { margin: 4px 0 14px; padding: 36px 16px; text-align: center; border-radius: var(--r-card, 10px); background: var(--fill-1, rgba(127,127,127,.06)); box-shadow: inset 0 0 0 1px var(--hair, var(--line)); color: var(--muted); font-size: 13px; }
 main > p.muted { font-size: 12.5px; }
+
+/* 선택지 자동완성 목록 (고객사·분류·태그·폴더 …) */
+.combo { position: relative; display: block; }
+.combo > input { width: 100%; box-sizing: border-box; }
+.combo-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); list-style: none; margin: 0; padding: 4px; max-height: 240px; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 10px; background: var(--surface, var(--panel)); box-shadow: var(--shadow-pop, 0 12px 32px rgba(0,0,0,.2)), 0 0 0 1px var(--hair, var(--line)); animation: fpop-in 140ms cubic-bezier(.2,.9,.3,1.15); }
+.combo-list li { display: block; padding: 7px 10px; border-radius: 6px; font-size: 13.5px; color: var(--text); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; margin: 0; }
+.combo-list li:hover, .combo-list li.act, .combo-list li:focus { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+.combo-list li.act, .combo-list li:focus { box-shadow: inset 2px 0 0 var(--accent); }
+.combo-list li.combo-more { color: var(--muted); font-size: 12.5px; text-align: center; border-top: 1px solid var(--hair, var(--line)); border-radius: 0 0 6px 6px; margin-top: 2px; }
+.combo-list[hidden], .combo-list li[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .combo-list { animation: none; } }

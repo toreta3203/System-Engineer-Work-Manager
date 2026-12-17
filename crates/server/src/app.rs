@@ -828,7 +828,7 @@ mod tests {
 
         let (s, b) = get(&app, "/a/row-new?kind=device").await;
         assert_eq!(s, StatusCode::OK);
-        assert!(b.contains("name=\"c_시리얼\"") && b.contains("<option value=\"가나다전자\">"));
+        assert!(b.contains("name=\"c_시리얼\"") && b.contains("data-v=\"가나다전자\""));
 
         let (s, loc, _) = post(
             &app,

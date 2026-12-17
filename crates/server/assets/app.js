@@ -146,56 +146,105 @@
     if (target && target.tagName === "DETAILS") target.open = true;
   }
 
-  // --- 선택지 칸: 치는 글자와 맞는 선택지를 아래에 걸러 보여 주고, 누르면 채운다
+  // --- 선택지 자동완성 (combobox): 부분 일치·초성·대소문자 무시, Tab/↓ 로 후보 이동, Enter 로 넣기
+  var CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+  function cho(s) { var o = ""; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); o += c >= 0xac00 && c <= 0xd7a3 ? CHO[Math.floor((c - 0xac00) / 588)] : s[i]; } return o; }
   function normKey(s) { return s.toLowerCase().replace(/[\s\-_.()/]/g, ""); }
+  var FIRST = 12;
+  function focusables() {
+    return Array.prototype.filter.call(document.querySelectorAll("input, select, textarea, button, a[href], summary, [tabindex]:not([tabindex='-1'])"),
+      function (el) { return !el.disabled && el.type !== "hidden" && el.offsetParent !== null && !el.closest(".combo-list"); });
+  }
+  function nextAfter(el) { var f = focusables(), i = f.indexOf(el); return i >= 0 ? f[i + 1] : null; }
   document.querySelectorAll("input[data-choices]").forEach(function (inp) {
-    var box = document.getElementById(inp.getAttribute("data-choices"));
-    if (!box) return;
+    var list = document.getElementById(inp.getAttribute("data-choices"));
+    if (!list) return;
+    var combo = inp.closest(".combo") || inp.parentElement;
     var multi = inp.hasAttribute("data-multi");
-    var buttons = Array.prototype.slice.call(box.querySelectorAll("button[data-v]"));
+    var opts = Array.prototype.slice.call(list.querySelectorAll("li[data-v]"));
+    opts.forEach(function (o, i) { o._k = normKey(o.getAttribute("data-v")); o._c = cho(o.getAttribute("data-v").toLowerCase()); o._i = i; });
+    var more = document.createElement("li");
+    more.className = "combo-more"; more.setAttribute("role", "option"); more.tabIndex = -1;
+    list.appendChild(more);
+    var showAll = false, muting = false;
+    function fire() { muting = true; inp.dispatchEvent(new Event("input", { bubbles: true })); muting = false; }
     function parts() { return inp.value.split(","); }
+    function query() { var p = parts(); return (multi ? p[p.length - 1] : inp.value).trim(); }
+    function visible() { return opts.filter(function (o) { return !o.hidden; }); }
+    function setOpen(on) { list.hidden = !on; inp.setAttribute("aria-expanded", on ? "true" : "false"); if (!on) { inp.removeAttribute("aria-activedescendant"); showAll = false; } }
     function filter() {
-      var p = parts();
-      var q = normKey(multi ? p[p.length - 1] : inp.value);
-      var chosen = multi ? p.slice(0, -1).map(normKey) : [];
-      var shown = 0;
-      buttons.forEach(function (b) {
-        var v = normKey(b.getAttribute("data-v"));
-        var ok = shown < 40 && (!q || v.indexOf(q) !== -1) && chosen.indexOf(v) === -1;
-        if (!multi && q && v === q) ok = false; // 이미 고른 값이면 숨김
-        b.hidden = !ok;
-        if (ok) shown++;
+      var raw = query(), q = normKey(raw), qc = /^[ㄱ-ㅎ]+$/.test(raw);
+      var chosen = multi ? parts().slice(0, -1).map(function (x) { return normKey(x); }) : [];
+      var hits = opts.filter(function (o) {
+        if (chosen.indexOf(o._k) !== -1) return false;
+        if (!q) return true;
+        return o._k.indexOf(q) !== -1 || (qc && o._c.indexOf(raw) !== -1);
       });
-      box.hidden = shown === 0;
+      if (!multi && q && hits.length === 1 && hits[0]._k === q) hits = []; // 이미 고른 값
+      // 앞부분이 맞는 것을 먼저
+      hits.sort(function (a, b) { var pa = q && a._k.indexOf(q) === 0 ? 0 : 1, pb = q && b._k.indexOf(q) === 0 ? 0 : 1; return pa - pb || a._i - b._i; });
+      var limit = !q && !showAll ? FIRST : hits.length;
+      opts.forEach(function (o) { o.hidden = true; o.classList.remove("act"); o.setAttribute("aria-selected", "false"); });
+      hits.forEach(function (o, i) { list.insertBefore(o, more); o.hidden = i >= limit; });
+      more.hidden = hits.length <= limit;
+      more.textContent = "전체 보기 (" + hits.length + ")";
+      setOpen(hits.length > 0);
     }
-    var hideTimer = null;
-    inp.addEventListener("focus", filter);
-    inp.addEventListener("input", filter);
-    inp.addEventListener("blur", function () {
-      hideTimer = setTimeout(function () { box.hidden = true; }, 250);
-    });
-    inp.addEventListener("keydown", function (ev) { if (ev.key === "Escape") box.hidden = true; });
-    // 누르는 동안 입력 칸의 포커스를 잃지 않게
-    box.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
-    box.addEventListener("click", function (ev) {
-      var b = ev.target.closest("button[data-v]");
-      if (!b) return;
-      ev.preventDefault();
-      clearTimeout(hideTimer);
-      var v = b.getAttribute("data-v");
+    function activate(o) {
+      opts.concat([more]).forEach(function (x) { x.classList.toggle("act", x === o); x.setAttribute("aria-selected", x === o ? "true" : "false"); });
+      if (o) { inp.setAttribute("aria-activedescendant", o.id || ""); o.focus({ preventScroll: true }); o.scrollIntoView({ block: "nearest" }); }
+    }
+    function choose(o) {
+      var v = o.getAttribute("data-v");
       if (multi) {
-        var p = parts();
-        p.pop();
-        p.push(v);
+        var p = parts(); p.pop(); p.push(v);
         inp.value = p.map(function (x) { return x.trim(); }).filter(Boolean).join(", ") + ", ";
-        inp.focus();
-        filter();
+        fire();
+        inp.focus(); filter();
       } else {
         inp.value = v;
-        box.hidden = true;
+        fire();
+        setOpen(false);
+        var n = nextAfter(inp); if (n) n.focus(); else inp.focus();
       }
-      inp.dispatchEvent(new Event("input", { bubbles: true }));
-      if (!multi) box.hidden = true;
+    }
+    inp.addEventListener("focus", filter);
+    inp.addEventListener("input", function () { if (!muting) filter(); });
+    inp.addEventListener("keydown", function (ev) {
+      var v = visible();
+      if (list.hidden || !v.length) return;
+      if ((ev.key === "Tab" && !ev.shiftKey && query()) || ev.key === "ArrowDown") { ev.preventDefault(); activate(v[0]); }
+      else if (ev.key === "Enter" && query() && v.length === 1) { ev.preventDefault(); choose(v[0]); }
+      else if (ev.key === "Escape") { ev.preventDefault(); setOpen(false); }
+    });
+    list.addEventListener("keydown", function (ev) {
+      var o = ev.target.closest("li"); if (!o) return;
+      var v = visible(); if (!more.hidden) v = v.concat([more]);
+      var i = v.indexOf(o);
+      if ((ev.key === "Tab" && !ev.shiftKey) || ev.key === "ArrowDown") {
+        if (i < v.length - 1) { ev.preventDefault(); activate(v[i + 1]); }
+        else if (ev.key === "ArrowDown") ev.preventDefault();
+        else { // 마지막 후보에서 Tab: 다음 입력 칸으로
+          ev.preventDefault(); setOpen(false); var n = nextAfter(inp); (n || inp).focus();
+        }
+      } else if ((ev.key === "Tab" && ev.shiftKey) || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (i > 0) activate(v[i - 1]); else { activate(null); inp.focus(); }
+      } else if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        if (o === more) { showAll = true; filter(); activate(visible()[FIRST] || visible()[0]); } else choose(o);
+      } else if (ev.key === "Escape") { ev.preventDefault(); setOpen(false); inp.focus(); }
+    });
+    list.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+    list.addEventListener("click", function (ev) {
+      var o = ev.target.closest("li"); if (!o) return;
+      if (o === more) { showAll = true; filter(); inp.focus(); return; }
+      choose(o);
+    });
+    // 입력 칸과 목록 밖으로 포커스가 나갈 때만 닫는다
+    combo.addEventListener("focusout", function (ev) {
+      if (ev.relatedTarget && combo.contains(ev.relatedTarget)) return;
+      setTimeout(function () { if (!combo.contains(document.activeElement)) setOpen(false); }, 0);
     });
   });
 
