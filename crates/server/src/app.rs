@@ -34,6 +34,10 @@ pub struct App {
     pub slack: crate::notify::Slack,
     /// 문서 작성 칸의 선택지 (설정 '선택지 관리')
     pub choices: crate::choices::Choices,
+    /// AI 정리 (OpenAI API 키·모델)
+    pub ai: crate::ai::AiSettings,
+    /// 시험용: 설정하면 실제 AI 대신 이것으로 정리한다
+    pub polisher_override: Option<Arc<dyn ewm_core_api::TextPolisher>>,
     /// OneDrive 자동 정리 (설정에 `[organizer]` 가 있을 때)
     pub organizer: Option<Arc<ewm_organizer::Service>>,
 }
@@ -79,9 +83,10 @@ impl App {
         let calendars = Calendars::new(&cfg);
         let slack = crate::notify::Slack::new(&cfg.data_dir);
         let choices = crate::choices::Choices::new(&cfg.data_dir);
+        let ai = crate::ai::AiSettings::new(&cfg.data_dir);
         // 끈 플러그인이면 주기 실행도 하지 않는다.
         let organizer = organizer.filter(|_| !cfg.plugins.disabled.iter().any(|d| d == ewm_plugin_organizer::ID));
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, choices, organizer })
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, choices, ai, polisher_override: None, organizer })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -102,6 +107,7 @@ pub fn router(app: Shared) -> Router {
         .route("/settings/calendar", post(calendar_settings))
         .route("/settings/slack", post(slack_settings))
         .route("/settings/choices", post(choice_settings))
+        .route("/settings/ai", post(ai_settings))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
@@ -192,7 +198,12 @@ async fn action_page(
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
         let choices = a.choices.snapshot();
-        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices };
+        let real = a.ai.polisher();
+        let polisher: Option<&dyn ewm_core_api::TextPolisher> = match &a.polisher_override {
+            Some(p) => Some(p.as_ref()),
+            None => real.as_ref().map(|p| p as &dyn ewm_core_api::TextPolisher),
+        };
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices, polisher };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.render(&ctx, &params)));
         let view = match res {
             Ok(Ok(v)) => Ok(v),
@@ -240,7 +251,12 @@ async fn action_submit(
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
         let choices = a.choices.snapshot();
-        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices };
+        let real = a.ai.polisher();
+        let polisher: Option<&dyn ewm_core_api::TextPolisher> = match &a.polisher_override {
+            Some(p) => Some(p.as_ref()),
+            None => real.as_ref().map(|p| p as &dyn ewm_core_api::TextPolisher),
+        };
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices, polisher };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.submit(&ctx, &form)));
         Some(match res {
             Ok(Ok(ActionResult::Saved { redirect })) => {
@@ -267,7 +283,11 @@ async fn settings(State(app): State<Shared>, Q(p): Q<BTreeMap<String, String>>) 
     let msg = p.get("cal").cloned();
     let slack_msg = p.get("slack").cloned();
     let choice_msg = p.get("choice").cloned();
-    Html(blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref(), choice_msg.as_deref())).await)
+    let ai_msg = p.get("ai").cloned();
+    Html(
+        blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref(), choice_msg.as_deref(), ai_msg.as_deref()))
+            .await,
+    )
 }
 
 #[derive(Deserialize)]
@@ -323,6 +343,37 @@ async fn calendar_settings(State(app): State<Shared>, headers: HeaderMap, Form(f
     })
     .await;
     Redirect::to(&format!("/settings?cal={}#calendar", ewm_core_api::url_encode(&msg))).into_response()
+}
+
+#[derive(Deserialize)]
+struct AiForm {
+    /// key, model, test, remove
+    op: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    model: String,
+}
+
+async fn ai_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<AiForm>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let msg = blocking(&app, move |a| {
+        let r: Result<String, String> = match f.op.as_str() {
+            "key" => a.ai.set_key(Some(&f.key)).map(|_| "API 키를 저장하였습니다.".to_string()),
+            "remove" => a.ai.set_key(None).map(|_| "API 키를 삭제하였습니다.".to_string()),
+            "model" => a.ai.set_model(&f.model).map(|_| format!("모델을 '{}'(으)로 저장하였습니다.", f.model.trim())),
+            "test" => match a.ai.polisher() {
+                Some(p) => p.test(),
+                None => Err("API 키를 먼저 입력하십시오.".into()),
+            },
+            _ => Err("알 수 없는 요청입니다.".into()),
+        };
+        r.unwrap_or_else(|e| format!("오류: {e}"))
+    })
+    .await;
+    Redirect::to(&format!("/settings?ai={}#ai", ewm_core_api::url_encode(&msg))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -642,6 +693,55 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 합친 내용\n");
         assert!(dir.path().join("data/backups/vault/Linux/새폴더").is_dir());
+    }
+
+    struct MockPolisher;
+    impl ewm_core_api::TextPolisher for MockPolisher {
+        fn polish(&self, md: &str) -> Result<String, String> {
+            Ok(md.replace("멀티패스 상태 점검", "멀티패스 상태를 점검합니다."))
+        }
+    }
+
+    #[tokio::test]
+    async fn ai_polish_preview_then_save() {
+        let (app, dir) = test_app();
+        let form = [("folder", "Linux"), ("title", "AI 정리 시험"), ("sec_1", "멀티패스 상태 점검"), ("sec_3", "```bash\nmultipath -ll\n```")];
+        // 키가 없으면 안내만 하고 저장하지 않는다
+        let mut with_ai: Vec<(&str, &str)> = form.to_vec();
+        with_ai.push(("_step", "ai"));
+        let (s, _, b) = post(&app, "/a/doc-new", &with_ai, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("OpenAI API 키를 먼저 입력하십시오") && b.contains("AI 정리 요청"));
+        let path = dir.path().join("vault/Linux/AI 정리 시험.md");
+        assert!(!path.exists());
+
+        // 모의 AI로 정리 → 비교 화면 → 정리본으로 저장
+        let mut inner = Arc::try_unwrap(app).ok().unwrap();
+        inner.polisher_override = Some(Arc::new(MockPolisher));
+        let app = Arc::new(inner);
+        let (s, _, b) = post(&app, "/a/doc-new", &with_ai, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("변경 내용") && b.contains("+ 멀티패스 상태를 점검합니다.") && b.contains("정리본으로 저장"));
+        assert!(!path.exists(), "확인 전에는 저장하지 않음");
+        let polished = b.split("name=\"_polished\" value=\"").nth(1).unwrap().split('"').next().unwrap().replace("&quot;", "\"").replace("&amp;", "&");
+        let mut save: Vec<(&str, &str)> = form.to_vec();
+        save.push(("_polished", &polished));
+        save.push(("_step", "save_ai"));
+        let (s, _, _) = post(&app, "/a/doc-new", &save, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("멀티패스 상태를 점검합니다.") && text.contains("multipath -ll") && text.contains("title: \"AI 정리 시험\""));
+
+        // 고치기 화면에서도 정리 요청 → 원문으로 저장하면 그대로
+        let uid = "doc:Linux/AI 정리 시험.md";
+        let (_, b) = get(&app, &format!("/a/doc-edit?uid={}&raw=1", ewm_core_api::url_encode(uid))).await;
+        let version = b.split("name=\"version\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let (s, _, b) = post(&app, "/a/doc-edit", &[("uid", uid), ("version", &version), ("content", &text), ("_step", "ai")], None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("정리본이 원문과 같습니다") && b.contains("원문으로 저장"));
+        let (s, _, _) = post(&app, "/a/doc-edit", &[("uid", uid), ("version", &version), ("content", &text)], None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[tokio::test]

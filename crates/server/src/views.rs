@@ -298,7 +298,8 @@ fn calendar(c: &ewm_core_api::CalendarView) -> Markup {
 fn form(f: &Form) -> Markup {
     // 묶음(FieldKind::Group)마다 칸을 나눈다. 첫 묶음 앞의 칸은 묶지 않는다.
     let mut groups: Vec<(Option<&FormField>, Vec<&FormField>)> = vec![(None, Vec::new())];
-    for fd in &f.fields {
+    let extra: Vec<&FormField> = f.fields.iter().filter(|fd| matches!(fd.kind, FieldKind::Submit(_))).collect();
+    for fd in f.fields.iter().filter(|fd| !matches!(fd.kind, FieldKind::Submit(_))) {
         if matches!(fd.kind, FieldKind::Group(_)) {
             groups.push((Some(fd), Vec::new()));
         } else {
@@ -325,7 +326,13 @@ fn form(f: &Form) -> Markup {
                 }
             }
             div.actions.form-actions {
-                button.btn type="submit" { (f.submit) }
+                // Enter 키는 첫 버튼(기본 저장)으로 간다
+                button.btn.secondary[!extra.is_empty()] type="submit" { (f.submit) }
+                @for b in &extra {
+                    @if let FieldKind::Submit(v) = &b.kind {
+                        button.btn.primary type="submit" name=(b.name) value=(v) data-busy=[b.help.as_deref()] { (b.label) }
+                    }
+                }
                 @if let Some(c) = &f.cancel { a.btn.secondary href=(c) { "취소" } }
             }
         }
@@ -373,7 +380,7 @@ fn form_field(fd: &FormField) -> Markup {
                             }
                         }
                     },
-                    FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) => {},
+                    FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) | FieldKind::Submit(_) => {},
                 }
                 @if let Some(h) = &fd.help { span.help { (h) } }
             }
@@ -588,7 +595,7 @@ pub fn not_found(app: &App) -> String {
     layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
 }
 
-pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choice_msg: Option<&str>) -> String {
+pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choice_msg: Option<&str>, ai_msg: Option<&str>) -> String {
     let st = app.indexer.status();
     let now = unix_now();
     let body = html! {
@@ -668,6 +675,7 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
         }
 
         (slack_section(app, slack_msg, now))
+        (ai_section(app, ai_msg))
         (choices_section(app, choice_msg))
 
         h2.section { "색인" }
@@ -722,6 +730,55 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
         p.muted { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 지워도 다시 만들 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
+}
+
+fn ai_section(app: &App, msg: Option<&str>) -> Markup {
+    let key = app.ai.key();
+    let model = app.ai.model();
+    html! {
+        h2.section #ai { "AI 정리 (OpenAI)" }
+        p.muted { "문서 작성·수정 화면에서 'AI 정리 요청'을 누르면 본문을 OpenAI(ChatGPT) API로 보내 문장을 다듬고, \
+                   원문과 비교한 후 저장할 수 있습니다. 문서 내용은 버튼을 누를 때에만 전송되며, 속성(Properties)은 전송하지 않습니다. \
+                   API 사용량에 따라 OpenAI 요금이 부과됩니다 (ChatGPT 구독과 별도)." }
+        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+        div.form {
+            dl.props {
+                dt { "API 키" }
+                dd { @match &key { Some(k) => { span.ok { "저장됨" } " " span.path { (crate::ai::mask(k)) } }, None => span.muted { "없음" } } }
+                dt { "모델" } dd { span.path { (model) } }
+            }
+            form method="post" action="/settings/ai" {
+                input type="hidden" name="op" value="key";
+                label.field {
+                    span.label { "OpenAI API 키" }
+                    input type="password" name="key" placeholder="sk-…" autocomplete="off" required;
+                    span.help { "platform.openai.com → API keys 에서 발급한 키를 입력하십시오. 이 Mac mini에만 저장됩니다." }
+                }
+                div.actions { button.btn type="submit" { "키 저장" } }
+            }
+            form method="post" action="/settings/ai" {
+                input type="hidden" name="op" value="model";
+                label.field {
+                    span.label { "모델" }
+                    input type="text" name="model" value=(model) autocomplete="off" autocapitalize="off" required;
+                    span.help { "연결 테스트에서 사용 가능한 모델 목록을 확인할 수 있습니다." }
+                }
+                div.actions { button.btn.secondary type="submit" { "모델 저장" } }
+            }
+            @if key.is_some() {
+                div.actions {
+                    form method="post" action="/settings/ai" {
+                        input type="hidden" name="op" value="test";
+                        button.btn.secondary type="submit" { "연결 테스트" }
+                    }
+                    form method="post" action="/settings/ai" onsubmit="return confirm('저장된 OpenAI API 키를 삭제하시겠습니까?')" {
+                        input type="hidden" name="op" value="remove";
+                        button.btn.secondary type="submit" { "키 삭제" }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn choices_section(app: &App, msg: Option<&str>) -> Markup {

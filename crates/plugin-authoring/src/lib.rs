@@ -535,6 +535,175 @@ pub fn apply_edit(original: &str, input: &EditInput, today: &str) -> Option<Stri
 }
 
 // ---------------------------------------------------------------------------
+// AI 정리
+// ---------------------------------------------------------------------------
+
+/// 양식 안에서만 쓰는 값 (저장 단계, 정리본)
+const STEP: &str = "_step";
+const POLISHED: &str = "_polished";
+
+fn ai_button() -> FormField {
+    FormField::new(STEP, "AI 정리 요청", FieldKind::Submit("ai".into())).help("AI 정리 중… (최대 2분)")
+}
+
+/// 문서에서 AI가 바꾸면 안 되는 부분: 코드 블록, `인라인 코드`, # / ## 제목, [[링크]].
+pub fn protected_parts(md: &str) -> Vec<String> {
+    let (_, _, body) = split_frontmatter(&md.replace("\r\n", "\n"));
+    let mut out = Vec::new();
+    let mut block: Option<(char, usize, String)> = None;
+    for line in body.split_inclusive('\n') {
+        if let Some((c, n, buf)) = block.as_mut() {
+            buf.push_str(line);
+            if fence_marker(line).is_some_and(|(fc, fnn)| fc == *c && fnn >= *n) && line.trim().chars().all(|x| x == *c) {
+                out.push(buf.trim_end().to_string());
+                block = None;
+            }
+            continue;
+        }
+        if let Some((c, n)) = fence_marker(line) {
+            block = Some((c, n, line.to_string()));
+            continue;
+        }
+        let t = line.trim_end();
+        if t.starts_with("# ") || t.starts_with("## ") {
+            out.push(t.to_string());
+        }
+        let mut rest = t;
+        while let Some(i) = rest.find('`') {
+            let after = &rest[i + 1..];
+            match after.find('`') {
+                Some(j) if j > 0 => {
+                    out.push(format!("`{}`", &after[..j]));
+                    rest = &after[j + 1..];
+                }
+                _ => break,
+            }
+        }
+        let mut rest = t;
+        while let Some(i) = rest.find("[[") {
+            match rest[i..].find("]]") {
+                Some(j) => {
+                    out.push(rest[i..i + j + 2].to_string());
+                    rest = &rest[i + j + 2..];
+                }
+                None => break,
+            }
+        }
+    }
+    if let Some((_, _, buf)) = block {
+        out.push(buf.trim_end().to_string());
+    }
+    out
+}
+
+/// 원문에 있던 보호 대상 중 정리본에서 사라지거나 바뀐 것.
+pub fn changed_protected(original: &str, polished: &str) -> Vec<String> {
+    let mut have = protected_parts(polished);
+    let mut missing = Vec::new();
+    for p in protected_parts(original) {
+        match have.iter().position(|h| *h == p) {
+            Some(i) => {
+                have.remove(i);
+            }
+            None => missing.push(p),
+        }
+    }
+    missing
+}
+
+/// 머리말은 그대로 두고 본문만 AI에 보내 다듬는다.
+pub fn polish_doc(polisher: &dyn TextPolisher, md: &str) -> Result<String, String> {
+    let md = md.replace("\r\n", "\n");
+    let (fm, _, body) = split_frontmatter(&md);
+    if body.trim().is_empty() {
+        return Err("정리할 본문이 없습니다.".into());
+    }
+    let mut out = polisher.polish(&body)?.replace("\r\n", "\n");
+    // 답 전체를 ```markdown 으로 감싸 온 경우 벗긴다
+    let t = out.trim();
+    if t.starts_with("```") && t.ends_with("```") && t.lines().count() >= 2 {
+        let inner = t.lines().skip(1).collect::<Vec<_>>();
+        out = inner[..inner.len() - 1].join("\n");
+    }
+    let out = out.trim();
+    if out.is_empty() {
+        return Err("AI가 빈 결과를 돌려주었습니다.".into());
+    }
+    Ok(format!("{fm}{out}\n"))
+}
+
+/// 줄 단위 비교 (diff 형식). 같은 줄은 앞에 공백, 지운 줄은 -, 더한 줄은 +.
+pub fn line_diff(a: &str, b: &str) -> String {
+    let a: Vec<&str> = a.lines().collect();
+    let b: Vec<&str> = b.lines().collect();
+    if a.len() * b.len() > 4_000_000 {
+        return format!("(문서가 길어 줄별 비교를 생략합니다: 원문 {}줄, 정리본 {}줄)", a.len(), b.len());
+    }
+    let mut lcs = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            out.push(format!("  {}", a[i]));
+            i += 1;
+            j += 1;
+        } else if i < a.len() && (j == b.len() || lcs[i + 1][j] >= lcs[i][j + 1]) {
+            out.push(format!("- {}", a[i]));
+            i += 1;
+        } else {
+            out.push(format!("+ {}", b[j]));
+            j += 1;
+        }
+    }
+    out.join("\n")
+}
+
+fn fenced(lang: &str, text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{lang}\n{text}\n{fence}")
+}
+
+/// 정리 결과 확인 화면: 변경 내용, 정리본 미리보기, 저장 방법 선택.
+fn preview_page(title: &str, action: &str, form: &Params, original: &str, polished: &str, cancel: String) -> PageView {
+    let mut blocks = vec![notice("ok", "AI가 문장을 정리하였습니다. 변경 내용을 확인하신 후 저장 방법을 선택하십시오.")];
+    let missing = changed_protected(original, polished);
+    if !missing.is_empty() {
+        let list = missing.iter().take(5).map(|m| m.lines().next().unwrap_or("").to_string()).collect::<Vec<_>>().join(" / ");
+        blocks.push(notice(
+            "warning",
+            format!("명령어·코드·제목·링크 중 {}건이 원문과 다릅니다 (예: {list}). 정리본을 저장하기 전에 반드시 확인하십시오.", missing.len()),
+        ));
+    }
+    if original == polished {
+        blocks.push(notice("ok", "정리본이 원문과 같습니다."));
+    }
+    let mut fields: Vec<FormField> = form
+        .iter()
+        .filter(|(k, _)| k.as_str() != STEP && k.as_str() != POLISHED)
+        .map(|(k, v)| FormField::new(k, "", FieldKind::Hidden).value(v))
+        .collect();
+    fields.push(FormField::new(POLISHED, "", FieldKind::Hidden).value(polished));
+    fields.push(FormField::new(STEP, "정리본으로 저장", FieldKind::Submit("save_ai".into())));
+    fields.push(FormField::new(STEP, "다시 편집", FieldKind::Submit("edit".into())));
+    blocks.push(Block::Form(Form { action: action.into(), fields, submit: "원문으로 저장".into(), cancel: Some(cancel) }));
+    blocks.push(Block::Heading("변경 내용 (- 원문, + 정리본)".into()));
+    blocks.push(Block::Markdown(fenced("diff", &line_diff(original, polished))));
+    blocks.push(Block::Heading("정리본 미리보기".into()));
+    blocks.push(Block::Markdown(split_frontmatter(polished).2));
+    PageView { title: format!("AI 정리 결과: {title}"), blocks }
+}
+
+fn no_polisher_notice() -> Block {
+    notice("warning", "AI 정리를 사용하려면 설정 → 'AI 정리'에서 OpenAI API 키를 먼저 입력하십시오.")
+}
+
+// ---------------------------------------------------------------------------
 
 struct DocNew;
 
@@ -548,7 +717,8 @@ impl DocNew {
             fields.push(group(&section_heading(i), i == 0));
             fields.push(section_field(&name, Some(i), get(&name)));
         }
-        Ok(Form { action: "/a/doc-new".into(), fields, submit: "저장".into(), cancel: Some("/p/docs".into()) })
+        fields.push(ai_button());
+        Ok(Form { action: "/a/doc-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/docs".into()) })
     }
 
     fn page(&self, ctx: &ActionCtx, v: &Params, msg: Option<Block>) -> Result<PageView, QueryError> {
@@ -585,6 +755,10 @@ impl ActionProvider for DocNew {
         let mut sections: Vec<String> = (1..=SECTIONS.len()).map(|i| get(&format!("sec_{i}"))).collect();
         // 예전 양식(본문 한 칸)으로 온 값은 개요 대신 본문 전체로 쓴다
         let legacy = form.get("body").filter(|b| !b.trim().is_empty() && sections.iter().all(|s| s.trim().is_empty()));
+        let step = form.get(STEP).map(String::as_str).unwrap_or("");
+        if step == "edit" {
+            return Ok(ActionResult::Page(self.page(ctx, form, None)?));
+        }
         let md = match legacy {
             Some(b) => {
                 let head = build_new_doc(&title, &get("category"), &props, &get("tags"), &today(), &[]);
@@ -593,6 +767,19 @@ impl ActionProvider for DocNew {
                 format!("{fm_end}# {title}\n\n{}\n", norm(b))
             }
             None => build_new_doc(&title, &get("category"), &props, &get("tags"), &today(), &sections),
+        };
+        let md = match step {
+            "ai" => {
+                let Some(p) = ctx.polisher else {
+                    return Ok(ActionResult::Page(self.page(ctx, form, Some(no_polisher_notice()))?));
+                };
+                return Ok(ActionResult::Page(match polish_doc(p, &md) {
+                    Ok(polished) => preview_page(&title, "/a/doc-new", form, &md, &polished, "/p/docs".into()),
+                    Err(e) => self.page(ctx, form, Some(notice("critical", format!("AI 정리에 실패하였습니다: {e}"))))?,
+                }));
+            }
+            "save_ai" => form.get(POLISHED).map(|p| p.replace("\r\n", "\n")).filter(|p| !p.trim().is_empty()).unwrap_or(md),
+            _ => md,
         };
         match ctx.writer.write(&src.id, &rel, md.as_bytes(), None) {
             Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&format!("doc:{rel}"))) }),
@@ -625,6 +812,7 @@ impl DocEdit {
                 FormField::new("content", "문서 전체 (Properties 포함)", FieldKind::Code(28))
                     .value(content)
                     .help("저장하면 고치기 전 내용은 Mac mini에 백업돼요."),
+                ai_button(),
             ],
             submit: "저장".into(),
             cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
@@ -635,7 +823,16 @@ impl DocEdit {
     }
 
     /// `##` 섹션을 토글로 나눈 화면.
-    fn section_page(&self, ctx: &ActionCtx, title: &str, uid: &str, version: &FileVersion, text: &str) -> Result<PageView, QueryError> {
+    fn section_page(
+        &self,
+        ctx: &ActionCtx,
+        title: &str,
+        uid: &str,
+        version: &FileVersion,
+        text: &str,
+        over: Option<&Params>,
+        msg: Option<Block>,
+    ) -> Result<PageView, QueryError> {
         let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
         let parts = split_doc(text);
         let mut meta: BTreeMap<String, String> = BTreeMap::new();
@@ -648,7 +845,8 @@ impl DocEdit {
         for (k, _) in properties(&src) {
             meta.insert(format!("prop_{k}"), fm_get(&parts, &k));
         }
-        let get = |k: &str| meta.get(k).cloned().unwrap_or_default();
+        let pick = |k: &str, orig: String| over.and_then(|o| o.get(k).cloned()).unwrap_or(orig);
+        let get = |k: &str| pick(k, meta.get(k).cloned().unwrap_or_default());
         let mut fields = vec![
             FormField::new("uid", "", FieldKind::Hidden).value(uid),
             FormField::new("version", "", FieldKind::Hidden).value(&version.0),
@@ -658,7 +856,7 @@ impl DocEdit {
         for (i, (h, _, content)) in parts.sections.iter().enumerate() {
             let t = SECTIONS.iter().position(|(name, ..)| *name == bare_heading(h));
             fields.push(group(h, i == 0));
-            fields.push(section_field(&format!("s_{i}"), t, content.clone()));
+            fields.push(section_field(&format!("s_{i}"), t, pick(&format!("s_{i}"), content.clone())));
         }
         let mut added = 0;
         for (t, (name, ..)) in SECTIONS.iter().enumerate() {
@@ -668,24 +866,25 @@ impl DocEdit {
             let h = section_heading(t);
             fields.push(group(&format!("{h} (문서에 없음)"), false).help("내용을 적으면 문서 끝에 이 섹션이 붙어요."));
             fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
-            fields.push(section_field(&format!("a_{added}"), Some(t), String::new()));
+            fields.push(section_field(&format!("a_{added}"), Some(t), pick(&format!("a_{added}"), String::new())));
             added += 1;
         }
         fields.push(FormField::new("na", "", FieldKind::Hidden).value(added.to_string()));
         fields.push(group("기타 (첫 섹션 앞 내용)", false).help("# 제목과 첫 ## 섹션 사이의 내용이에요. 양식에 없는 내용도 여기서 그대로 지켜져요."));
-        fields.push(section_field("pre", None, parts.pre.clone()));
+        fields.push(section_field("pre", None, pick("pre", parts.pre.clone())));
+        fields.push(ai_button());
         Ok(PageView {
             title: format!("고치기: {title}"),
-            blocks: vec![
+            blocks: msg.into_iter().chain([
                 Block::Form(Form {
                     action: "/a/doc-edit".into(),
                     fields,
-                    submit: "저장".into(),
+                    submit: "바로 저장".into(),
                     cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
                 }),
                 Block::Text("고치지 않은 섹션은 글자 하나 바뀌지 않아요. 저장하면 고치기 전 내용은 Mac mini에 백업돼요.".into()),
                 Block::Actions(vec![("문서 전체를 한 칸에서 고치기".into(), edit_url(uid, true))]),
-            ],
+            ]).collect(),
         })
     }
 }
@@ -722,7 +921,7 @@ impl ActionProvider for DocEdit {
         if params.get("raw").is_some_and(|v| v == "1") {
             return Ok(self.raw_page(&rec.title, &uid, &version, &text, vec![], vec![]));
         }
-        self.section_page(ctx, &rec.title, &uid, &version, &text)
+        self.section_page(ctx, &rec.title, &uid, &version, &text, None, None)
     }
 
     fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
@@ -748,14 +947,48 @@ impl ActionProvider for DocEdit {
             vec![Block::Heading("지금 원본".into()), Block::Markdown(format!("{fence}markdown\n{}\n{fence}", String::from_utf8_lossy(data)))]
         };
 
+        let step = form.get(STEP).map(String::as_str).unwrap_or("");
+        // 정리본으로 저장: 확인 화면에서 본 그대로 쓴다 (버전이 다르면 아래에서 충돌로 처리)
+        let polished = form.get(POLISHED).filter(|_| step == "save_ai").map(|p| p.replace("\r\n", "\n"));
         // 섹션별 화면에서 온 값: 지금 원본에 고친 부분만 반영한다
-        let content = match form.get("content") {
-            Some(c) => c.replace("\r\n", "\n"),
-            None => {
-                let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
-                let input = edit_input(form, &src);
+        let content = match (polished, form.get("content")) {
+            (Some(p), _) => p,
+            (None, Some(c)) if step != "ai" && step != "edit" => c.replace("\r\n", "\n"),
+            (None, raw) => {
                 let (data, current) = ctx.writer.read(sid, path).map_err(err)?;
                 let text = String::from_utf8_lossy(&data).to_string();
+                if raw.is_none() && step == "edit" {
+                    return Ok(ActionResult::Page(self.section_page(ctx, &rec.title, &uid, &version, &text, Some(form), None)?));
+                }
+                if raw.is_some() && step == "edit" {
+                    return Ok(ActionResult::Page(self.raw_page(&rec.title, &uid, &version, raw.unwrap(), vec![], vec![])));
+                }
+                if step == "ai" {
+                    let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
+                    // 고친 내용을 먼저 반영한 문서를 정리한다 (안 고쳤으면 원문 그대로)
+                    let draft = match raw {
+                        Some(c) => c.replace("\r\n", "\n"),
+                        None => apply_edit(&text, &edit_input(form, &src), &today()).unwrap_or_else(|| text.clone()),
+                    };
+                    let back = |m: Block| -> Result<PageView, QueryError> {
+                        match raw {
+                            Some(c) => Ok(self.raw_page(&rec.title, &uid, &version, c, vec![m], vec![])),
+                            None => self.section_page(ctx, &rec.title, &uid, &version, &text, Some(form), Some(m)),
+                        }
+                    };
+                    let Some(p) = ctx.polisher else { return Ok(ActionResult::Page(back(no_polisher_notice())?)) };
+                    return Ok(ActionResult::Page(match polish_doc(p, &draft) {
+                        Ok(pol) => {
+                            let mut keep = form.clone();
+                            keep.insert("content".into(), draft.clone());
+                            keep.retain(|k, _| k == "uid" || k == "version" || k == "content");
+                            preview_page(&rec.title, "/a/doc-edit", &keep, &draft, &pol, format!("/p/doc?uid={}", url_encode(&uid)))
+                        }
+                        Err(e) => back(notice("critical", format!("AI 정리에 실패하였습니다: {e}")))?,
+                    }));
+                }
+                let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
+                let input = edit_input(form, &src);
                 if current != version {
                     // 내 수정본을 지금 원본 위에 다시 만들어 전체 편집 화면으로 보여 준다
                     let mine = rebuild_full(&text, &input);
@@ -951,6 +1184,36 @@ mod tests {
         assert_eq!(fm_value("title: 'it''s'\n"), "it's");
         assert_eq!(fm_value("os: RHEL 9.6\n"), "RHEL 9.6");
         assert_eq!(apply_fm("a: 1\n# 주석\nb: \"x\"\n", &[("b".into(), "".into()), ("c".into(), "새".into())]), "a: 1\n# 주석\nc: \"새\"\n");
+    }
+
+    struct Mock(fn(&str) -> String);
+    impl TextPolisher for Mock {
+        fn polish(&self, md: &str) -> Result<String, String> {
+            Ok((self.0)(md))
+        }
+    }
+
+    #[test]
+    fn polish_keeps_frontmatter_and_checks_code() {
+        let doc = "---\ntitle: \"t\"\n---\n# t\n\n## 1. 개요\n\n커널 올림\n\n```bash\nuname -r\n```\n\n`dnf` 사용, [[환영합니다!]]\n";
+        let good = Mock(|md| md.replace("커널 올림", "커널을 업데이트합니다."));
+        let out = polish_doc(&good, doc).unwrap();
+        assert!(out.starts_with("---\ntitle: \"t\"\n---\n# t\n") && out.contains("커널을 업데이트합니다."));
+        assert!(changed_protected(doc, &out).is_empty());
+        // 답 전체를 코드 블록으로 감싸 와도 벗긴다
+        let wrapped = Mock(|md| format!("```markdown\n{md}```"));
+        assert_eq!(polish_doc(&wrapped, doc).unwrap(), doc);
+        // 명령어를 바꾸면 경고 대상
+        let bad = Mock(|md| md.replace("uname -r", "uname -a").replace("[[환영합니다!]]", "환영 문서"));
+        let missing = changed_protected(doc, &polish_doc(&bad, doc).unwrap());
+        assert_eq!(missing, vec!["```bash\nuname -r\n```".to_string(), "[[환영합니다!]]".to_string()]);
+        assert!(polish_doc(&good, "---\na: 1\n---\n  \n").is_err());
+    }
+
+    #[test]
+    fn diff_lines() {
+        assert_eq!(line_diff("a\nb\nc", "a\nB\nc"), "  a\n- b\n+ B\n  c");
+        assert_eq!(fenced("diff", "x ``` y"), "````diff\nx ``` y\n````");
     }
 
     #[test]

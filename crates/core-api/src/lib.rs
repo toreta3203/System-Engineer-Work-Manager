@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 /// - 1.3: 체크 목록 `CardContent::Checklist`, `Block::Checklist` 추가
 /// - 1.4: 입력 칸 묶음 `FieldKind::Group` (접고 펴는 토글), 걸러 보이는 선택지 `FieldKind::Choices`,
 ///        `ActionCtx::choices` (설정에서 관리하는 칸별 선택지)
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 4 };
+/// - 1.5: 다른 값을 보내는 저장 버튼 `FieldKind::Submit`, 문서 다듬기 `TextPolisher` (`ActionCtx::polisher`)
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 5 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -332,6 +333,8 @@ pub enum FieldKind {
     /// 직접 입력하면서 아래에 일치하는 선택지가 걸러져 보이는 칸 (1.4). 목록에 없는 값도 그대로 쓸 수 있다.
     /// `multi` 면 쉼표로 여러 개 (태그).
     Choices { options: Vec<String>, multi: bool },
+    /// 양식 아래에 놓이는 또 하나의 보내기 버튼 (1.5). 누르면 `name=value` 가 함께 간다. 글자는 `label`.
+    Submit(String),
 }
 
 impl FormField {
@@ -436,6 +439,14 @@ pub struct ActionCtx<'a> {
     pub writer: &'a dyn SourceWriter,
     /// 설정 '선택지 관리'의 칸별 선택지 (1.4). 키 예: category, os, model, customer, tags
     pub choices: &'a BTreeMap<String, Vec<String>>,
+    /// 문서 문장 다듬기 (1.5). 설정에서 켜지 않았으면 None.
+    pub polisher: Option<&'a dyn TextPolisher>,
+}
+
+/// 문서 본문(Markdown)의 문장과 구성을 다듬는다 (1.5). 사실·명령어·코드는 바꾸지 않아야 한다.
+/// 서버가 외부 AI(예: Claude API)나 로컬 모델로 구현한다.
+pub trait TextPolisher: Send + Sync {
+    fn polish(&self, markdown: &str) -> Result<String, String>;
 }
 
 pub enum ActionResult {
@@ -567,10 +578,10 @@ mod tests {
 
     #[test]
     fn version_compat() {
-        let core = ApiVersion { major: 1, minor: 4 };
+        let core = ApiVersion { major: 1, minor: 5 };
         assert!(core.satisfies(ApiVersion { major: 1, minor: 0 }));
-        assert!(core.satisfies(ApiVersion { major: 1, minor: 4 }));
-        assert!(!core.satisfies(ApiVersion { major: 1, minor: 5 }));
+        assert!(core.satisfies(ApiVersion { major: 1, minor: 5 }));
+        assert!(!core.satisfies(ApiVersion { major: 1, minor: 6 }));
         assert!(!core.satisfies(ApiVersion { major: 2, minor: 0 }));
     }
 

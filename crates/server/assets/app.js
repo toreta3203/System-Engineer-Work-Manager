@@ -75,9 +75,20 @@
 
   // 저장 버튼 두 번 누름 방지
   document.querySelectorAll("form.form").forEach(function (f) {
-    f.addEventListener("submit", function () {
-      var b = f.querySelector('button[type="submit"]');
-      if (b) { setTimeout(function () { b.disabled = true; b.textContent = "저장 중…"; }, 0); }
+    f.addEventListener("submit", function (ev) {
+      var b = ev.submitter || f.querySelector('button[type="submit"]');
+      if (!b) return;
+      var busy = b.getAttribute("data-busy") || "저장 중…";
+      // 누른 버튼의 name=value 가 함께 가도록, 끄기 전에 숨은 칸으로 옮긴다
+      if (b.name) {
+        var h = document.createElement("input");
+        h.type = "hidden"; h.name = b.name; h.value = b.value;
+        f.appendChild(h);
+      }
+      setTimeout(function () {
+        f.querySelectorAll('button[type="submit"]').forEach(function (x) { x.disabled = true; });
+        b.textContent = busy;
+      }, 0);
     });
   });
 

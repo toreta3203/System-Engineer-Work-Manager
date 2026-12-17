@@ -6,6 +6,7 @@
 //! ewm search "grub2"        터미널에서 검색
 //! ```
 
+mod ai;
 mod app;
 mod calendar;
 mod choices;
