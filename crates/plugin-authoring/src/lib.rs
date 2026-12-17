@@ -65,7 +65,7 @@ pub const DEFAULT_WORK_FOLDER: &str = "작업 기록";
 
 /// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
 pub const CHOICE_FIELDS: &[(&str, &str)] =
-    &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("tags", "태그")];
+    &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("project", "프로젝트명"), ("tags", "태그")];
 
 /// 처음 쓰는 선택지.
 pub fn default_choices() -> BTreeMap<String, Vec<String>> {
@@ -238,7 +238,7 @@ fn choice_options(ctx: &ActionCtx) -> BTreeMap<&'static str, Vec<String>> {
     let mut seen: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
     let recs = ctx.query.list(&ListFilter::default(), ListOrder::Title, 5000).unwrap_or_default();
     for r in &recs {
-        for (key, fields) in [("customer", &["customer"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..])] {
+        for (key, fields) in [("customer", &["customer"][..]), ("project", &["project"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..])] {
             for f in fields {
                 if let Some(v) = r.fields.get(*f).map(|v| v.trim()) {
                     if !v.is_empty() && v.chars().count() <= 60 && !v.chars().any(char::is_control) {
@@ -337,6 +337,7 @@ fn work_meta_fields(ctx: &ActionCtx, get: &dyn Fn(&str) -> String, new: bool) ->
         FormField::new("prop_customer", "고객사", field_kind(&opts, "customer"))
             .value(get("prop_customer"))
             .placeholder("선택하거나 직접 입력하십시오"),
+        FormField::new("prop_project", "프로젝트명", field_kind(&opts, "project")).value(get("prop_project")).placeholder("해당 프로젝트가 있으면 입력하십시오"),
         title,
         FormField::new("prop_work_date", "작업일", FieldKind::Date).value(get("prop_work_date")),
         FormField::new("prop_target", "대상", FieldKind::Text).value(get("prop_target")).placeholder("장비 또는 호스트 이름을 입력하십시오"),
@@ -347,7 +348,7 @@ fn work_meta_fields(ctx: &ActionCtx, get: &dyn Fn(&str) -> String, new: bool) ->
 }
 
 /// 작업 문서 속성 키 (머리말 순서)
-const WORK_PROPS: &[&str] = &["customer", "work_date", "target", "status"];
+const WORK_PROPS: &[&str] = &["customer", "project", "work_date", "target", "status"];
 
 fn section_field(name: &str, sec: Option<&Sec>, value: String) -> FormField {
     let (code, rows, hint) = match sec {
@@ -576,15 +577,11 @@ pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, d
     md
 }
 
-/// 작업 문서 파일 이름: `[고객사] 작업명_작업일` (빈 값은 건너뜀).
-/// 각 부분은 파일 이름에 못 쓰는 문자를 바꾼 뒤 붙이므로, 고객사를 감싼 [ ] 만 남는다.
-pub fn work_file_name(date: &str, customer: &str, title: &str) -> String {
-    let (c, t, d) = (safe_file_name(customer), safe_file_name(title), safe_file_name(date));
-    let mut name = if c.is_empty() { t } else if t.is_empty() { format!("[{c}]") } else { format!("[{c}] {t}") };
-    if !d.is_empty() {
-        name = if name.is_empty() { d } else { format!("{name}_{d}") };
-    }
-    name
+/// 작업 문서 파일 이름: `고객사_프로젝트명_작업명_작업일` (빈 값은 건너뜀)
+pub fn work_file_name(date: &str, customer: &str, project: &str, title: &str) -> String {
+    let parts: Vec<String> =
+        [customer, project, title, date].iter().map(|p| safe_file_name(p)).filter(|p| !p.is_empty()).collect();
+    safe_file_name(&parts.join("_"))
 }
 
 /// 고치기 화면에서 받은 값.
@@ -964,7 +961,7 @@ impl WorkNew {
         }
         fields.push(ai_button());
         let mut blocks: Vec<Block> = msg.into_iter().collect();
-        blocks.push(Block::Text(format!("'{}/' 폴더에 '[고객사] 작업명_작업일.md' 이름으로 저장됩니다.", work_folder(&src))));
+        blocks.push(Block::Text(format!("'{}/' 폴더에 '고객사_프로젝트명_작업명_작업일.md' 이름으로 저장됩니다. 비어 있는 항목은 빠집니다.", work_folder(&src))));
         blocks.push(Block::Form(Form { action: "/a/work-new".into(), fields, submit: "바로 저장".into(), cancel: Some("/p/workdocs".into()) }));
         Ok(PageView { title: "작업 문서 작성".into(), blocks })
     }
@@ -985,7 +982,7 @@ impl ActionProvider for WorkNew {
         if step == "edit" {
             return Ok(ActionResult::Page(self.page(ctx, form, None)?));
         }
-        let name = work_file_name(get("prop_work_date").trim(), get("prop_customer").trim(), &title);
+        let name = work_file_name(get("prop_work_date").trim(), get("prop_customer").trim(), get("prop_project").trim(), &title);
         if safe_file_name(&title).is_empty() {
             return Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", "작업명을 입력하십시오.")))?));
         }
@@ -1646,10 +1643,10 @@ mod tests {
         assert!(md.contains("## 사전 작업\n\n- [ ] 백업\n- [ ] 승인\n"));
         assert!(md.contains("## 작업 내용\n\n- [ ] 업그레이드\n"));
         assert!(md.contains("## 확인 및 점검\n\n\n## 특이 사항\n\n메모\n"));
-        assert_eq!(work_file_name("2026-12-22", "KCB", "OS/업그레이드"), "[KCB] OS-업그레이드_2026-12-22");
-        assert_eq!(work_file_name("2026-12-22", "", "점검"), "점검_2026-12-22");
-        assert_eq!(work_file_name("", "A[B]", "점검"), "[A-B-] 점검");
-        assert_eq!(work_file_name("", "", "점검"), "점검");
+        assert_eq!(work_file_name("2026-12-22", "KCB", "차세대", "OS/업그레이드"), "KCB_차세대_OS-업그레이드_2026-12-22");
+        assert_eq!(work_file_name("2026-12-22", "KCB", "", "점검"), "KCB_점검_2026-12-22");
+        assert_eq!(work_file_name("", "A[B]", "", "점검"), "A-B-_점검");
+        assert_eq!(work_file_name("", "", "", "점검"), "점검");
     }
 
     #[test]

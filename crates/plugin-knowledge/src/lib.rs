@@ -171,7 +171,7 @@ fn task_progress(fields: &std::collections::BTreeMap<String, String>) -> Option<
 fn work_item(r: &RecordSummary) -> Item {
     let f = &r.fields;
     let mut sub: Vec<String> = Vec::new();
-    for k in ["work_date", "customer", "target"] {
+    for k in ["work_date", "customer", "project", "target"] {
         if let Some(v) = f.get(k).filter(|v| !v.trim().is_empty()) {
             sub.push(v.trim().to_string());
         }
@@ -274,6 +274,7 @@ const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
 const PROPERTY_LABELS: &[(&str, &str)] = &[
     ("category", "분류"),
     ("customer", "고객사"),
+    ("project", "프로젝트명"),
     ("vendor", "제조사"),
     ("model", "모델"),
     ("serial", "시리얼"),
