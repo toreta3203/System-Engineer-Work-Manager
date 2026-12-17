@@ -509,6 +509,7 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+ "unicode-normalization",
  "walkdir",
 ]
 

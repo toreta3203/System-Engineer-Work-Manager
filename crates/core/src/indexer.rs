@@ -222,8 +222,11 @@ fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || name.starts_with("~$")
 }
 
+/// 원본 안의 상대 경로. macOS 파일 이름은 자모가 풀린(NFD) 경우가 있어 NFC 로 맞춘다
+/// (어댑터가 만드는 레코드의 경로·uid 도 NFC 라서, 다르면 고친 파일의 옛 레코드가 지워지지 않는다).
 fn rel_string(p: &Path) -> String {
-    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    use unicode_normalization::UnicodeNormalization;
+    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/").nfc().collect()
 }
 
 fn mtime_secs(t: Option<SystemTime>) -> i64 {
@@ -325,6 +328,12 @@ mod tests {
         let st = ix.run().unwrap();
         assert_eq!(st.sources[0].removed, 1);
         assert_eq!(hits(&store, "dracut"), 0);
+    }
+
+    #[test]
+    fn rel_paths_are_nfc() {
+        // macOS 폴더 이름이 NFD("기" = ᄀ + ᅵ)여도 NFC 로 맞춘다
+        assert_eq!(rel_string(Path::new("\u{1100}\u{1175}술 문서/a.md")), "기술 문서/a.md");
     }
 
     #[test]
