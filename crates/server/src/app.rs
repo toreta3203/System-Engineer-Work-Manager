@@ -697,6 +697,7 @@ mod tests {
         let (s, b) = get(&app, "/a/work-new").await;
         assert_eq!(s, StatusCode::OK);
         assert!(b.contains("name=\"prop_status\"") && b.contains("사전 작업") && b.contains("특이 사항"));
+        assert!(b.contains("name=\"prop_plan_format\"") && b.contains("name=\"prop_log_format\"") && b.contains("작업 진행 내용"));
         let form = [
             ("title", "OS 업그레이드"),
             ("prop_customer", "가나다전자"),

@@ -36,8 +36,46 @@ pub const WORK_SECTIONS: &[(&str, &str, bool, u32)] = &[
     ("사전 작업", "작업 시작 전에 준비하고 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 6),
     ("작업 내용", "작업 단계를 순서대로 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 8),
     ("확인 및 점검", "작업 후 확인하고 점검할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 5),
+    ("작업 진행 내용", "작업하면서 진행한 내용을 기록합니다. [현재 시간] 버튼(Alt+T)을 누르면 줄 앞에 시각이 입력됩니다.", false, 8),
     ("특이 사항", "작업 중 확인한 값, 발생한 문제와 조치, 메모를 기재합니다.", false, 5),
 ];
+/// 작업 진행 내용 섹션 위치 (WORK_SECTIONS 안)
+const WORK_LOG: usize = 3;
+/// 작성 방식 (속성 값, 화면 이름)
+const WORK_FORMATS: &[(&str, &str)] = &[("checklist", "체크리스트형"), ("memo", "간단 메모형")];
+
+/// 작업 계획서(앞의 세 섹션)·작업 진행 내용의 작성 방식. 비어 있으면 계획서는 체크리스트형, 진행 내용은 간단 메모형.
+fn work_formats(get: &dyn Fn(&str) -> String) -> (bool, bool) {
+    (get("plan_format") != "memo", get("log_format") == "checklist")
+}
+
+/// 이 섹션을 줄마다 체크 항목으로 바꾸는가 (작성 방식에 따라)
+fn work_section_checks(idx: Option<usize>, plan_check: bool, log_check: bool) -> bool {
+    match idx {
+        Some(i) if i < WORK_CHECKLISTS => plan_check,
+        Some(WORK_LOG) => log_check,
+        _ => false,
+    }
+}
+
+fn format_select(name: &str, label: &str, value: &str, default: &str, help: &str) -> FormField {
+    let v = if WORK_FORMATS.iter().any(|(k, _)| *k == value) { value } else { default };
+    FormField::new(name, label, FieldKind::Select(WORK_FORMATS.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect()))
+        .value(v)
+        .help(help)
+}
+
+/// 작업 계획서 묶음 (작성 방식 고르기)
+fn plan_group(get: &dyn Fn(&str) -> String) -> Vec<FormField> {
+    vec![
+        group("작업 계획서", true).help("사전 작업, 작업 내용, 확인 및 점검 칸이 작업 계획서입니다."),
+        format_select("prop_plan_format", "작업 계획서 작성 방식", &get("prop_plan_format"), "checklist", "체크리스트형은 한 줄이 체크 항목 하나가 됩니다. 바꾸면 아래 세 칸의 내용도 함께 바뀝니다."),
+    ]
+}
+
+fn log_select(get: &dyn Fn(&str) -> String) -> FormField {
+    format_select("prop_log_format", "작성 방식", &get("prop_log_format"), "memo", "간단 메모형은 입력한 그대로 저장됩니다.")
+}
 /// 줄마다 체크 항목으로 바꾸는 작업 문서 섹션 수 (WORK_SECTIONS 앞에서부터)
 const WORK_CHECKLISTS: usize = 3;
 /// 예전 이름 (이 이름으로 된 기존 문서도 같은 섹션으로 읽는다)
@@ -378,7 +416,7 @@ fn work_meta_fields(ctx: &ActionCtx, get: &dyn Fn(&str) -> String, new: bool) ->
 }
 
 /// 작업 문서 속성 키 (머리말 순서)
-const WORK_PROPS: &[&str] = &["customer", "project", "work_date", "target", "status"];
+const WORK_PROPS: &[&str] = &["customer", "project", "work_date", "target", "status", "plan_format", "log_format"];
 
 fn section_field(name: &str, sec: Option<&Sec>, value: String) -> FormField {
     let (code, rows, hint) = match sec {
@@ -595,9 +633,11 @@ pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, d
     updates.push(("updated".into(), date.into()));
     updates.push(("tags".into(), tags.into()));
     let mut md = format!("---\n{}---\n# {title}\n", apply_fm("", &updates));
+    let prop = |k: &str| props.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    let (plan_check, log_check) = work_formats(&prop);
     for (i, (name, ..)) in WORK_SECTIONS.iter().enumerate() {
         let raw = sections.get(i).map(String::as_str).unwrap_or("");
-        let body = if i < WORK_CHECKLISTS { to_checklist(raw) } else { norm(raw) };
+        let body = if work_section_checks(Some(i), plan_check, log_check) { to_checklist(raw) } else { norm(raw) };
         md.push_str(&format!("\n## {name}\n\n"));
         if !body.is_empty() {
             md.push_str(&body);
@@ -986,7 +1026,13 @@ impl WorkNew {
         let mut fields = work_meta_fields(ctx, &get, true);
         for (i, sec) in WORK_SECTIONS.iter().enumerate() {
             let name = format!("sec_{}", i + 1);
-            fields.push(group(sec.0, i < WORK_CHECKLISTS));
+            if i == 0 {
+                fields.extend(plan_group(&get));
+            }
+            fields.push(group(sec.0, i < WORK_CHECKLISTS || i == WORK_LOG));
+            if i == WORK_LOG {
+                fields.push(log_select(&get));
+            }
             fields.push(section_field(&name, Some(sec), get(&name)));
         }
         fields.push(ai_button());
@@ -1236,8 +1282,17 @@ impl DocEdit {
             let b = bare_heading(h);
             tpl.iter().find(|(name, ..)| b == *name)
         };
+        let mut plan_shown = false;
         for (i, (h, _, content)) in parts.sections.iter().enumerate() {
-            fields.push(group(h, i == 0 || (work && is_checklist_heading(h))));
+            let idx = if work { work_section_index(h) } else { None };
+            if idx.is_some_and(|x| x < WORK_CHECKLISTS) && !plan_shown {
+                fields.extend(plan_group(&get));
+                plan_shown = true;
+            }
+            fields.push(group(h, i == 0 || (work && (is_checklist_heading(h) || idx == Some(WORK_LOG)))));
+            if idx == Some(WORK_LOG) {
+                fields.push(log_select(&get));
+            }
             fields.push(section_field(&format!("s_{i}"), find(h), pick(&format!("s_{i}"), content.clone())));
         }
         let mut added = 0;
@@ -1246,7 +1301,14 @@ impl DocEdit {
                 continue;
             }
             let h = tpl_heading(work, t);
-            fields.push(group(&format!("{h} · 추가"), false).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
+            if work && t < WORK_CHECKLISTS && !plan_shown {
+                fields.extend(plan_group(&get));
+                plan_shown = true;
+            }
+            fields.push(group(&format!("{h} · 추가"), work && t == WORK_LOG).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
+            if work && t == WORK_LOG {
+                fields.push(log_select(&get));
+            }
             fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
             fields.push(section_field(&format!("a_{added}"), Some(sec), pick(&format!("a_{added}"), String::new())));
             added += 1;
@@ -1296,16 +1358,19 @@ fn edit_input(form: &Params, src: &WritableSource) -> EditInput {
 
 /// 작업 문서: 고친 체크리스트 섹션의 새 줄을 체크 항목으로 바꾼다 (고치지 않은 섹션은 원문 그대로).
 fn work_checklists(original: &str, input: &mut EditInput) {
+    let meta = input.meta.clone();
+    let get = |k: &str| meta.iter().find(|(mk, _)| mk == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    let (plan_check, log_check) = work_formats(&get);
     let parts = split_doc(original);
     for (i, (h, _, content)) in parts.sections.iter().enumerate() {
         if let Some(s) = input.sections.get_mut(i) {
-            if is_checklist_heading(h) && norm(s) != *content {
+            if work_section_checks(work_section_index(h), plan_check, log_check) && norm(s) != *content {
                 *s = to_checklist(s);
             }
         }
     }
     for (h, c) in input.added.iter_mut() {
-        if is_checklist_heading(h) {
+        if work_section_checks(work_section_index(h), plan_check, log_check) {
             *c = to_checklist(c);
         }
     }
@@ -1668,11 +1733,18 @@ mod tests {
     #[test]
     fn new_work_doc_and_file_name() {
         let props = vec![("customer".to_string(), "KCB".to_string()), ("work_date".into(), "2026-12-22".into()), ("status".into(), "계획".into())];
-        let md = build_new_work_doc("OS 업그레이드", &props, "정기점검", "2026-12-18", &["백업\n승인".into(), "업그레이드".into(), String::new(), "메모".into()]);
+        let md = build_new_work_doc("OS 업그레이드", &props, "정기점검", "2026-12-18", &["백업\n승인".into(), "업그레이드".into(), String::new(), "- 10:00 시작\n진행 메모".into(), "메모".into()]);
         assert!(md.starts_with("---\ntitle: \"OS 업그레이드\"\ncustomer: \"KCB\"\nwork_date: 2026-12-22\nstatus: \"계획\"\n"));
         assert!(md.contains("## 사전 작업\n\n- [ ] 백업\n- [ ] 승인\n"));
         assert!(md.contains("## 작업 내용\n\n- [ ] 업그레이드\n"));
-        assert!(md.contains("## 확인 및 점검\n\n\n## 특이 사항\n\n메모\n"));
+        assert!(md.contains("## 확인 및 점검\n\n\n## 작업 진행 내용\n\n- 10:00 시작\n진행 메모\n\n## 특이 사항\n\n메모\n"), "진행 내용은 간단 메모형 그대로");
+        // 작성 방식을 바꾸면: 계획서는 메모 그대로, 진행 내용은 체크 항목
+        let mut props2 = props.clone();
+        props2.push(("plan_format".into(), "memo".into()));
+        props2.push(("log_format".into(), "checklist".into()));
+        let md2 = build_new_work_doc("T", &props2, "", "2026-12-18", &["백업".into(), String::new(), String::new(), "시작".into()]);
+        assert!(md2.contains("## 사전 작업\n\n백업\n") && md2.contains("## 작업 진행 내용\n\n- [ ] 시작\n"));
+        assert!(md2.contains("plan_format: \"memo\"\n"));
         assert_eq!(work_file_name("2026-12-22", "KCB", "차세대", "OS/업그레이드"), "KCB_차세대_OS-업그레이드_2026-12-22");
         assert_eq!(work_file_name("2026-12-22", "KCB", "", "점검"), "KCB_점검_2026-12-22");
         assert_eq!(work_file_name("", "A[B]", "", "점검"), "A-B-_점검");

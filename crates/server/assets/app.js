@@ -948,3 +948,71 @@
       });
   });
 })();
+
+// 작업 문서 작성·수정: 작업 계획서/작업 진행 내용 작성 방식 전환, 작업 진행 내용에 [현재 시간] (Alt+T)
+(function () {
+  var PLAN = ["사전 작업", "작업 내용", "확인 및 점검", "작업 전", "작업 중", "작업 후"];
+  function title(d) { var t = d.querySelector(":scope > summary .fgroup-title"); return t ? t.textContent.trim() : ""; }
+  function isPlan(d) { var t = title(d); return PLAN.some(function (p) { return t === p || t.indexOf(p + " ") === 0; }); }
+  function isLog(d) { return title(d).indexOf("작업 진행 내용") === 0; }
+  function areas(form, test) {
+    var out = [];
+    form.querySelectorAll("details.fgroup").forEach(function (d) { if (test(d)) d.querySelectorAll("textarea").forEach(function (t) { out.push(t); }); });
+    return out;
+  }
+  function toChecklist(text) {
+    return text.split("\n").map(function (l) {
+      if (!l.trim() || /^\s/.test(l) || /^[-*+] \[[ xX]\]/.test(l)) return l;
+      var m = l.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
+      return "- [ ] " + (m ? m[1] : l.trim());
+    }).join("\n");
+  }
+  function toMemo(text) { return text.split("\n").map(function (l) { return l.replace(/^([-*+]) \[[ xX]\] /, "$1 "); }).join("\n"); }
+  function convert(list, fmt) {
+    list.forEach(function (t) {
+      var v = fmt === "checklist" ? toChecklist(t.value) : toMemo(t.value);
+      if (v !== t.value) { t.value = v; t.dispatchEvent(new Event("input", { bubbles: true })); }
+    });
+  }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function stamp(form) {
+    var d = new Date(), today = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    var wd = form.querySelector('[name="prop_work_date"]');
+    var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    var sel = form.querySelector('[name="prop_log_format"]');
+    var lead = sel && sel.value === "checklist" ? "- [ ] " : "- ";
+    return lead + (wd && wd.value && wd.value !== today ? today + " " : "") + hm + " ";
+  }
+  function insertTime(t) {
+    var form = t.form, v = t.value, s = t.selectionStart, e = t.selectionEnd;
+    var lineStart = v.lastIndexOf("\n", s - 1) + 1;
+    var before = v.slice(lineStart, s);
+    var text = stamp(form);
+    if (before.trim()) text = "\n" + text; // 줄 중간이면 새 줄에
+    else { s = lineStart; }                // 빈 줄이면 그 줄 맨 앞에
+    t.focus();
+    t.setRangeText(text, s, Math.max(s, e), "end");
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  var CLOCK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
+  document.querySelectorAll("form.form").forEach(function (form) {
+    var planSel = form.querySelector('[name="prop_plan_format"]');
+    if (planSel) planSel.addEventListener("change", function () { convert(areas(form, isPlan), planSel.value); });
+    var logSel = form.querySelector('[name="prop_log_format"]');
+    if (logSel) logSel.addEventListener("change", function () { convert(areas(form, isLog), logSel.value); });
+    areas(form, isLog).forEach(function (t) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn plain time-btn";
+      b.title = "현재 시간 입력 (Alt+T)";
+      b.innerHTML = CLOCK + "<span>현재 시간</span>";
+      b.addEventListener("mousedown", function (ev) { ev.preventDefault(); }); // 입력 칸의 커서를 잃지 않게
+      b.addEventListener("click", function () { insertTime(t); });
+      t.insertAdjacentElement("afterend", b);
+      t.addEventListener("keydown", function (ev) {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.code === "KeyT" || ev.key === "t" || ev.key === "T" || ev.key === "†")) { ev.preventDefault(); insertTime(t); }
+      });
+    });
+  });
+})();

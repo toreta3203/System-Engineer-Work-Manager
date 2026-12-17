@@ -898,3 +898,6 @@ details.fgroup.no-anim, details.fgroup.no-anim::details-content { transition: no
 .pv-new.proj input[name=version] { flex: 3 1 0; min-width: 0; }
 @media (max-width: 760px) { .pv-new.proj input[name=version] { flex: 3 1 0; } }
 .choice-admin[data-field=project] .pv-add-input { width: 150px; }
+/* 작업 진행 내용: [현재 시간] 버튼 */
+.time-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px; font-size: 13px; color: var(--muted); border: 1px solid var(--line) !important; border-radius: 8px; }
+.time-btn:hover, .time-btn:focus-visible { color: var(--text); }

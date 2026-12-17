@@ -268,7 +268,7 @@ impl PageProvider for WorkDocsPage {
 
 struct DocPage;
 
-const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error"];
+const HIDDEN_FIELDS: &[&str] = &["open_url", "folder", "properties_error", "plan_format", "log_format"];
 
 /// 문서 속성의 화면 이름 (저장 키는 그대로). 설정 doc_properties 의 `키=이름` 이 있으면 그것이 먼저.
 const PROPERTY_LABELS: &[(&str, &str)] = &[
