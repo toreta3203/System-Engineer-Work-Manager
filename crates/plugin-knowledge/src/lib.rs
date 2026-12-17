@@ -506,7 +506,7 @@ impl DashboardCardProvider for RecentDocsCard {
         Ok(Card {
             title: "최근 바뀐 문서".into(),
             content: if items.is_empty() {
-                CardContent::Text("아직 색인된 문서가 없습니다. 설정에서 원본 폴더를 확인하십시오.".into())
+                CardContent::Text("아직 Indexing 된 문서가 없습니다. 설정에서 원본 폴더를 확인하십시오.".into())
             } else {
                 CardContent::List(items)
             },

@@ -736,3 +736,78 @@
     });
   });
 })();
+
+// 설정 > 선택지 관리: 버전 '+' 입력, 직접 정렬(끌기·Alt+↑↓)
+(function () {
+  document.querySelectorAll(".pv-add").forEach(function (f) {
+    var input = f.querySelector(".pv-add-input");
+    f.querySelector(".pv-plus").addEventListener("click", function () {
+      if (f.classList.contains("open") && input.value.trim()) { f.requestSubmit ? f.requestSubmit() : f.submit(); return; }
+      f.classList.add("open"); input.focus();
+    });
+    input.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { input.value = ""; f.classList.remove("open"); } });
+    input.addEventListener("blur", function () { if (!input.value.trim()) setTimeout(function () { f.classList.remove("open"); }, 150); });
+  });
+
+  document.querySelectorAll('.choice-admin[data-sort="manual"]').forEach(function (box) {
+    var field = box.getAttribute("data-field");
+    function order() {
+      var out = [];
+      box.querySelectorAll(".pv-row .chip[data-v], .choice-list .chip[data-v]").forEach(function (c) { out.push(c.getAttribute("data-v")); });
+      return out;
+    }
+    function save() {
+      var body = new URLSearchParams({ op: "order", field: field, value: order().join("\n") });
+      fetch("/settings/choices", { method: "POST", body: body, headers: { "X-Partial": "1" } })
+        .then(function (r) { if (!r.ok) location.reload(); })
+        .catch(function () { location.reload(); });
+    }
+    // 끌 수 있는 것: 표의 줄(제품), 줄 안의 버전 칩, 목록의 칩
+    function setup(items, getContainer) {
+      var dragging = null;
+      items.forEach(function (el) {
+        el.setAttribute("draggable", "true");
+        el.addEventListener("dragstart", function (ev) { dragging = el; el.classList.add("dragging"); ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", ""); } catch (e) {} ev.stopPropagation(); });
+        el.addEventListener("dragend", function () { el.classList.remove("dragging"); items.forEach(function (x) { x.classList.remove("drop-before"); }); dragging = null; });
+        el.addEventListener("dragover", function (ev) {
+          if (!dragging || dragging === el || getContainer(dragging) !== getContainer(el)) return;
+          ev.preventDefault(); ev.stopPropagation();
+          items.forEach(function (x) { x.classList.toggle("drop-before", x === el); });
+        });
+        el.addEventListener("drop", function (ev) {
+          if (!dragging || dragging === el || getContainer(dragging) !== getContainer(el)) return;
+          ev.preventDefault(); ev.stopPropagation();
+          var r = el.getBoundingClientRect();
+          var after = el.classList.contains("pv-row") ? ev.clientY > r.top + r.height / 2 : ev.clientX > r.left + r.width / 2;
+          el.parentNode.insertBefore(dragging, after ? el.nextSibling : el);
+          el.classList.remove("drop-before");
+          save();
+        });
+      });
+    }
+    var rows = Array.prototype.slice.call(box.querySelectorAll(".pv-row"));
+    setup(rows, function (el) { return el.parentNode; });
+    box.querySelectorAll(".pv-vers").forEach(function (vers) {
+      setup(Array.prototype.slice.call(vers.querySelectorAll(":scope > .chip-form")), function (el) { return el.parentNode; });
+    });
+    var list = box.querySelector(".choice-list");
+    if (list) setup(Array.prototype.slice.call(list.querySelectorAll(":scope > .chip-form")), function (el) { return el.parentNode; });
+
+    // 키보드: 줄 또는 칩에 초점을 두고 Alt+↑/↓ (칩은 Alt+←/→ 도)
+    box.addEventListener("keydown", function (ev) {
+      if (!ev.altKey) return;
+      var t = ev.target.closest(".pv-row, .chip-form");
+      if (ev.target.classList.contains("chip")) t = ev.target.closest(".chip-form");
+      if (!t || !box.contains(t)) return;
+      var up = ev.key === "ArrowUp" || ev.key === "ArrowLeft", down = ev.key === "ArrowDown" || ev.key === "ArrowRight";
+      if (!up && !down) return;
+      var sib = up ? t.previousElementSibling : t.nextElementSibling;
+      while (sib && !sib.matches(t.classList.contains("pv-row") ? ".pv-row" : ".chip-form")) sib = up ? sib.previousElementSibling : sib.nextElementSibling;
+      if (!sib) return;
+      ev.preventDefault();
+      t.parentNode.insertBefore(t, up ? sib : sib.nextSibling);
+      (t.classList.contains("pv-row") ? t : t.querySelector(".chip")).focus();
+      save();
+    });
+  });
+})();

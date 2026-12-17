@@ -138,7 +138,7 @@ impl Indexer {
         };
         if !src.ctx.root.is_dir() {
             warnings.push(format!(
-                "[{id}] 원본 폴더가 없습니다: {} — 기존 색인을 유지합니다.",
+                "[{id}] 원본 폴더가 없습니다: {} — 기존 Indexing 결과를 유지합니다.",
                 src.ctx.root.display()
             ));
             return st;
@@ -148,7 +148,7 @@ impl Indexer {
         let mut known = match self.store.file_states(id) {
             Ok(k) => k,
             Err(e) => {
-                warnings.push(format!("[{id}] 검색 DB 읽기 실패: {e}"));
+                warnings.push(format!("[{id}] 검색 데이터베이스 읽기 실패: {e}"));
                 return st;
             }
         };

@@ -1150,19 +1150,19 @@ pub fn settings(
         (ai_section(app, ai_msg))
         (choices_section(app, choice_msg))
 
-        h2.section { "색인" }
+        h2.section { "Indexing" }
         dl.props {
-            dt { "마지막 실행" }
-            dd { @match st.last_run { Some(t) => { (relative_time(t, now)) " (" (st.last_duration_ms) "ms)" }, None => "아직 없음" } }
-            dt { "다시 훑는 주기" } dd { (app.cfg.index.rescan_seconds) "초" }
-            dt { "검색 DB" } dd.path { (app.cfg.db_path().display()) }
-            dt { "레코드" } dd { (app.query().count(None).unwrap_or(0)) "개" }
+            dt { "최근 실행" }
+            dd { @match st.last_run { Some(t) => { (relative_time(t, now)) " (" (st.last_duration_ms) "ms)" }, None => "실행 이력 없음" } }
+            dt { "자동 갱신 주기" } dd { (app.cfg.index.rescan_seconds) "초" }
+            dt { "검색 데이터베이스" } dd.path { (app.cfg.db_path().display()) }
+            dt { "레코드 수" } dd { (app.query().count(None).unwrap_or(0)) "개" }
         }
         div.actions {
-            form method="post" action="/settings/reindex" { button.btn type="submit" { "지금 다시 훑기" } }
-            form method="post" action="/settings/reindex" onsubmit="return confirm('검색 DB를 비우고 처음부터 다시 만듭니다. 원본 파일은 건드리지 않습니다.')" {
+            form method="post" action="/settings/reindex" { button.btn type="submit" { "즉시 갱신" } }
+            form method="post" action="/settings/reindex" onsubmit="return confirm('검색 데이터베이스를 처음부터 다시 생성합니다. 원본 파일은 변경되지 않습니다.')" {
                 input type="hidden" name="full" value="1";
-                button.btn.secondary type="submit" { "검색 DB 다시 만들기" }
+                button.btn.secondary type="submit" { "검색 데이터베이스 재구축" }
             }
         }
         @if !st.warnings.is_empty() {
@@ -1199,7 +1199,7 @@ pub fn settings(
             dt { "설정 파일" } dd.path { (app.config_path.display()) }
             dt { "서버 주소" } dd { (app.cfg.server.bind) ":" (app.cfg.server.port) }
         }
-        p.lead { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 다시 만들 수 있습니다." }
+        p.lead { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 데이터베이스는 언제든 재구축할 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
 }
@@ -1270,32 +1270,85 @@ fn ai_section(app: &App, msg: Option<&str>) -> Markup {
 }
 
 fn choices_section(app: &App, msg: Option<&str>) -> Markup {
-    let map = app.choices.snapshot();
+    use crate::choices::{product_rows, SORT_MODES, TABLE_FIELDS};
+    let map = app.sorted_choices();
+    let remove_form = |key: &str, v: &str, shown: &str| -> Markup {
+        html! {
+            form.chip-form method="post" action="/settings/choices" {
+                input type="hidden" name="op" value="remove";
+                input type="hidden" name="field" value=(key);
+                input type="hidden" name="value" value=(v);
+                span.chip data-v=(v) tabindex="0" {
+                    (shown)
+                    button.chip-x type="submit" title="삭제" aria-label=(format!("{v} 삭제")) { "×" }
+                }
+            }
+        }
+    };
     html! {
         h2.section #choices { "선택지 관리 (문서 작성)" }
-        p.lead { "문서 작성 시 입력한 글자와 일치하는 선택지가 표시됩니다. 고객사·장비·태그는 등록된 값도 함께 표시됩니다." }
+        p.lead { "문서 작성 시 입력한 글자와 일치하는 선택지가 아래 순서대로 표시됩니다. 고객사·장비·태그는 등록된 값도 함께 표시됩니다." }
         @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
         @for (key, label) in ewm_plugin_authoring::CHOICE_FIELDS {
             @let list = map.get(*key).cloned().unwrap_or_default();
-            details.fgroup.choice-admin id=(format!("choice-{key}")) {
+            @let mode = app.choices.sort_mode(key);
+            @let manual = mode == "manual";
+            @let table = TABLE_FIELDS.contains(key);
+            details.fgroup.choice-admin id=(format!("choice-{key}")) data-field=(key) data-sort=(mode) {
                 summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } span.chev aria-hidden="true" {} }
                 div.fgroup-body {
-                    @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
-                    div.choice-list {
-                        @for v in &list {
-                            form.chip-form method="post" action="/settings/choices" {
-                                input type="hidden" name="op" value="remove";
-                                input type="hidden" name="field" value=(key);
-                                input type="hidden" name="value" value=(v);
-                                span.chip { (v) button.chip-x type="submit" title="삭제" aria-label=(format!("{v} 삭제")) { "×" } }
+                    form.choice-sort method="post" action="/settings/choices" {
+                        input type="hidden" name="op" value="sort";
+                        input type="hidden" name="field" value=(key);
+                        span.choice-sort-label { "정렬" }
+                        div.segctl role="group" aria-label="정렬 방식" {
+                            @for (m, n) in SORT_MODES {
+                                button.seg.on[mode == *m] type="submit" name="mode" value=(m) aria-pressed=(if mode == *m { "true" } else { "false" }) { (n) }
                             }
                         }
+                        @if manual { span.choice-sort-hint { "⋮⋮ 를 끌거나 Alt+↑↓ 로 순서를 바꿉니다." } }
+                        @else if mode == "usage" { span.choice-sort-hint { "문서·표·일정에 사용된 횟수가 많은 순서입니다." } }
+                        @else if table { span.choice-sort-hint { "제품 이름순, 버전은 최신 버전 먼저입니다." } }
                     }
-                    form.inline-add method="post" action="/settings/choices" {
-                        input type="hidden" name="op" value="add";
-                        input type="hidden" name="field" value=(key);
-                        input type="text" name="value" placeholder="추가할 선택지 (쉼표로 구분하여 여러 개)" autocomplete="off" required;
-                        button.btn.secondary type="submit" { "추가" }
+                    @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
+                    @if table {
+                        div.pv-table {
+                            @for (product, vers) in product_rows(&list) {
+                                div.pv-row data-product=(product) tabindex=[manual.then_some("0")] {
+                                    @if manual { span.pv-handle aria-hidden="true" title="끌어서 순서 변경" { "⋮⋮" } }
+                                    span.pv-name { (product) }
+                                    div.pv-vers {
+                                        @for (ver, full) in &vers {
+                                            (remove_form(key, full, ver.as_deref().unwrap_or("(버전 없음)")))
+                                        }
+                                        form.pv-add method="post" action="/settings/choices" {
+                                            input type="hidden" name="op" value="add";
+                                            input type="hidden" name="field" value=(key);
+                                            input type="hidden" name="product" value=(product);
+                                            input.pv-add-input type="text" name="version" placeholder="버전" autocomplete="off" required aria-label=(format!("{product} 버전 추가"));
+                                            button.pv-plus type="button" title=(format!("{product}에 버전 추가")) aria-label=(format!("{product}에 버전 추가")) { "+" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        form.inline-add.pv-new method="post" action="/settings/choices" {
+                            input type="hidden" name="op" value="add";
+                            input type="hidden" name="field" value=(key);
+                            input type="text" name="product" placeholder="제품 이름" autocomplete="off" required;
+                            input type="text" name="version" placeholder="버전" autocomplete="off";
+                            button.btn.secondary type="submit" { "추가" }
+                        }
+                    } @else {
+                        div.choice-list {
+                            @for v in &list { (remove_form(key, v, v)) }
+                        }
+                        form.inline-add method="post" action="/settings/choices" {
+                            input type="hidden" name="op" value="add";
+                            input type="hidden" name="field" value=(key);
+                            input type="text" name="value" placeholder="추가할 선택지 (쉼표로 구분하여 여러 개)" autocomplete="off" required;
+                            button.btn.secondary type="submit" { "추가" }
+                        }
                     }
                     form method="post" action="/settings/choices" onsubmit="return confirm('이 항목의 선택지를 기본값으로 복원하시겠습니까?')" {
                         input type="hidden" name="op" value="reset";

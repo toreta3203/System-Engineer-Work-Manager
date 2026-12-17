@@ -852,3 +852,38 @@ input { text-overflow: ellipsis; }
   .form .form-actions .btn { flex: 0 1 auto; }
   .form .form-actions .btn.primary, .form .form-actions button.btn:first-child:not(.secondary) { flex: 1 1 auto; }
 }
+
+/* 선택지 관리: 정렬 방식, 제품 × 버전 표, 직접 정렬 */
+.choice-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; }
+.choice-sort .segctl { margin: 0; }
+.choice-sort .seg { border: 0; background: transparent; font: inherit; cursor: pointer; }
+.choice-sort-label { font-size: var(--fs-12, 12px); color: var(--muted); }
+.choice-sort-hint { font-size: var(--fs-12, 12px); color: var(--muted); }
+.pv-table { border: 1px solid var(--hair, var(--line)); border-radius: 10px; overflow: hidden; margin: 0 0 12px; }
+.pv-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--hair, var(--line)); background: var(--panel); }
+.pv-row:first-child { border-top: 0; }
+.pv-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pv-name { flex: 0 0 140px; min-width: 0; font-weight: 600; font-size: var(--fs-13, 13px); line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-vers { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.pv-vers .chip { font-size: var(--fs-12, 12px); font-variant-numeric: tabular-nums; }
+.choice-admin .chip-x { opacity: 0; }
+.choice-admin .chip:hover .chip-x, .choice-admin .chip:focus-within .chip-x, .choice-admin .chip:focus .chip-x { opacity: 1; }
+@media (hover: none) { .choice-admin .chip-x { opacity: 1; } }
+.pv-add { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.pv-add-input { display: none; width: 90px; height: 26px; padding: 0 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); }
+.pv-add.open .pv-add-input { display: inline-block; }
+.pv-plus { width: 26px; height: 26px; border: 1px dashed var(--line); border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
+.pv-plus:hover { color: var(--accent); border-color: var(--accent); }
+.pv-new input[name=product] { flex: 1 1 auto; }
+.pv-new input[name=version] { flex: 0 0 120px; }
+.pv-handle { flex: 0 0 auto; cursor: grab; color: var(--muted); user-select: none; line-height: 26px; letter-spacing: -2px; }
+[data-sort="manual"] .choice-list .chip { cursor: grab; }
+.pv-row.dragging, .chip-form.dragging { opacity: .45; }
+.pv-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.chip-form.drop-before .chip { box-shadow: -2px 0 0 var(--accent); }
+@media (max-width: 760px) {
+  .pv-row { flex-wrap: wrap; }
+  .pv-name { flex-basis: calc(100% - 30px); }
+  .pv-new input[name=version] { flex: 0 0 90px; }
+  .pv-add-input { font-size: 16px; }
+}

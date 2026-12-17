@@ -68,6 +68,30 @@ fn organizer_service(cfg: &Config) -> Option<Arc<ewm_organizer::Service>> {
 }
 
 impl App {
+    /// 칸별 선택지의 사용 횟수 (문서·작업 문서·표·일정에 나온 값). 키는 소문자.
+    pub fn choice_usage(&self) -> BTreeMap<String, BTreeMap<String, usize>> {
+        let mut out: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+        let recs = self.query().list(&ewm_core_api::ListFilter::default(), ewm_core_api::ListOrder::Title, 20_000).unwrap_or_default();
+        for r in &recs {
+            for (key, fields) in [("customer", &["customer"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..]), ("category", &["category"][..])] {
+                for f in fields {
+                    if let Some(v) = r.fields.get(*f).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()) {
+                        *out.entry(key.to_string()).or_default().entry(v).or_default() += 1;
+                    }
+                }
+            }
+            for t in &r.tags {
+                *out.entry("tags".into()).or_default().entry(t.to_lowercase()).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// 정렬 방식을 적용한 선택지 (작성 화면 자동완성과 설정 화면이 같이 쓴다)
+    pub fn sorted_choices(&self) -> BTreeMap<String, Vec<String>> {
+        self.choices.sorted_snapshot(&self.choice_usage())
+    }
+
     pub fn build(cfg: Config, config_path: PathBuf) -> anyhow::Result<Self> {
         let store = Arc::new(Store::open(&cfg.db_path())?);
         Self::with_store(cfg, config_path, store)
@@ -210,7 +234,7 @@ async fn action_page(
 ) -> Response {
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
-        let choices = a.choices.snapshot();
+        let choices = a.sorted_choices();
         let real = a.ai.polisher();
         let polisher: Option<&dyn ewm_core_api::TextPolisher> = match &a.polisher_override {
             Some(p) => Some(p.as_ref()),
@@ -263,7 +287,7 @@ async fn action_submit(
     }
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
-        let choices = a.choices.snapshot();
+        let choices = a.sorted_choices();
         let real = a.ai.polisher();
         let polisher: Option<&dyn ewm_core_api::TextPolisher> = match &a.polisher_override {
             Some(p) => Some(p.as_ref()),
@@ -392,11 +416,17 @@ async fn ai_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): For
 
 #[derive(Deserialize)]
 struct ChoiceForm {
-    /// add, remove, reset
+    /// add, remove, reset, sort, order
     op: String,
     field: String,
     #[serde(default)]
     value: String,
+    #[serde(default)]
+    product: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    mode: String,
 }
 
 async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<ChoiceForm>) -> Response {
@@ -406,7 +436,28 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
     let field = f.field.clone();
     let msg = blocking(&app, move |a| {
         let r = match f.op.as_str() {
-            "add" => a.choices.add(&f.field, &f.value),
+            "add" => {
+                // 제품 × 버전 표: 제품 이름과 버전을 따로 받으면 "제품 버전" 으로 합친다
+                let v = match (f.product.trim(), f.version.trim()) {
+                    ("", _) => f.value.clone(),
+                    (p, "") => p.to_string(),
+                    (p, ver) => format!("{p} {ver}"),
+                };
+                a.choices.add(&f.field, &v)
+            }
+            "sort" => {
+                // 직접 정렬로 처음 바꿀 때는 지금 보이던 순서에서 시작한다
+                if f.mode == "manual" && a.choices.sort_mode(&f.field) != "manual" {
+                    if let Some(list) = a.sorted_choices().get(&f.field) {
+                        let _ = a.choices.set_order(&f.field, list);
+                    }
+                }
+                a.choices.set_sort(&f.field, &f.mode)
+            }
+            "order" => {
+                let order: Vec<String> = f.value.lines().map(|l| l.to_string()).filter(|l| !l.is_empty()).collect();
+                a.choices.set_order(&f.field, &order)
+            }
             "remove" => a.choices.remove(&f.field, &f.value),
             "reset" => a.choices.reset(&f.field),
             _ => Err("알 수 없는 요청".into()),
@@ -414,6 +465,10 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
         r.unwrap_or_else(|e| format!("오류: {e}"))
     })
     .await;
+    if headers.get("x-partial").is_some() {
+        // 끌어서 순서 바꾸기: 화면은 이미 바뀌었으니 결과만 알린다
+        return if msg.starts_with("오류") { (StatusCode::BAD_REQUEST, msg).into_response() } else { StatusCode::NO_CONTENT.into_response() };
+    }
     let anchor = if field.chars().all(|c| c.is_ascii_alphanumeric()) { format!("choice-{field}") } else { "choices".into() };
     Redirect::to(&format!("/settings?choice={}#{anchor}", ewm_core_api::url_encode(&msg))).into_response()
 }
@@ -629,6 +684,39 @@ mod tests {
         // 고치기 화면은 작업 문서 속성으로
         let (_, b) = get(&app, &format!("/a/doc-edit?uid={}", ewm_core_api::url_encode(uid))).await;
         assert!(b.contains("name=\"prop_status\"") && b.contains("name=\"work\" value=\"1\"") && !b.contains("name=\"category\""));
+    }
+
+    #[tokio::test]
+    async fn choice_sort_modes_reach_autocomplete() {
+        let (app, _d) = test_app();
+        let pos = |b: &str, v: &str| b.find(&format!("data-v=\"{v}\"")).unwrap_or(usize::MAX);
+        // 이름순(기본): 같은 제품은 최신 버전 먼저
+        let (_, b) = get(&app, "/a/doc-new").await;
+        assert!(pos(&b, "RHEL 9.6") < pos(&b, "RHEL 9.4") && pos(&b, "RHEL 9.4") < pos(&b, "RHEL 8.10"));
+        // 직접 정렬: 지금 순서에서 시작, 끌어 놓은 순서 저장
+        let o = Some("https://ewm.test");
+        let (s, _, _) = post(&app, "/settings/choices", &[("op", "sort"), ("field", "category"), ("mode", "manual")], o).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let order = "점검\n설치\n매뉴얼\n설정\n장애조치";
+        let res = router(app.clone())
+            .oneshot(
+                Request::post("/settings/choices")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .header("host", "ewm.test")
+                    .header("origin", "https://ewm.test")
+                    .header("x-partial", "1")
+                    .body(Body::from(format!("op=order&field=category&value={}", ewm_core_api::url_encode(order))))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let (_, b) = get(&app, "/a/doc-new").await;
+        assert!(pos(&b, "점검") < pos(&b, "설치") && pos(&b, "설치") < pos(&b, "매뉴얼"));
+        // 제품 × 버전 추가
+        let (_, _, _) = post(&app, "/settings/choices", &[("op", "add"), ("field", "model"), ("product", "DL380"), ("version", "Gen12")], o).await;
+        let (_, b) = get(&app, "/settings").await;
+        assert!(b.contains("data-product=\"DL380\"") && b.contains("data-v=\"DL380 Gen12\"") && b.contains("data-sort=\"manual\""));
     }
 
     #[tokio::test]
