@@ -25,6 +25,7 @@ if [ -x "${EWM_BIN:-}" ]; then
   done
   "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/project.test.js"
   "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/worklog.test.js"
+  "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/picker.test.js"
 else
   echo "(선택지 관리 시험은 EWM_BIN=target/debug/ewm 을 주면 시험용 서버로 돌립니다)"
 fi

@@ -897,6 +897,7 @@
     out.forEach(function (n) { main.appendChild(n); });
     if (window.ewmCombo) window.ewmCombo(main);
     if (window.ewmTabs) window.ewmTabs(main);
+    if (window.ewmPicker) window.ewmPicker(main);
     if (doc.title) document.title = doc.title;
     return true;
   }
@@ -1015,4 +1016,224 @@
       });
     });
   });
+})();
+
+// 날짜·시간 고르기 (PC): 브라우저 기본 달력·시계 대신 앱 모양의 작은 창.
+// 값 형식은 그대로 YYYY-MM-DD / HH:MM. 숫자를 바로 입력해도 된다. 터치 기기는 기본 고르기를 쓴다.
+(function () {
+  if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
+  var WD = ["일", "월", "화", "수", "목", "금", "토"];
+  var CAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5v3M17 3.5v3M4.5 9.5h15M6 5h12a1.5 1.5 0 0 1 1.5 1.5V19A1.5 1.5 0 0 1 18 20.5H6A1.5 1.5 0 0 1 4.5 19V6.5A1.5 1.5 0 0 1 6 5z"/></svg>';
+  var CLK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2"/></svg>';
+  var pop = null, inp = null, view = null, hi = null;
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function today() { var d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function parseDate(s) {
+    s = (s || "").trim();
+    var m = /^(\d{4})[-./] ?(\d{1,2})[-./] ?(\d{1,2})\.?$/.exec(s) || /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+  }
+  function parseTime(s) {
+    s = (s || "").trim();
+    var m = /^(\d{1,2}):?(\d{2})$/.exec(s);
+    if (!m) return null;
+    var h = +m[1], mi = +m[2];
+    return h < 24 && mi < 60 ? { h: h, m: mi } : null;
+  }
+  function hm(t) { return pad(t.h) + ":" + pad(t.m); }
+  function kind(i) { return i.getAttribute("data-picker"); }
+
+  function set(v) {
+    if (inp.value === v) return;
+    inp.value = v;
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function btn(cls, text, fn, label) {
+    var b = el("button", cls, text); b.type = "button"; b.tabIndex = -1;
+    if (label) b.setAttribute("aria-label", label);
+    b.addEventListener("click", function (ev) { ev.preventDefault(); fn(); });
+    return b;
+  }
+
+  function place() {
+    if (!pop || !inp) return;
+    var r = inp.getBoundingClientRect(), ph = pop.offsetHeight, pw = pop.offsetWidth;
+    var top = r.bottom + 6;
+    if (top + ph > window.innerHeight - 8 && r.top - ph - 6 > 8) top = r.top - ph - 6;
+    var left = Math.min(r.left, window.innerWidth - pw - 8);
+    pop.style.top = (top + window.scrollY) + "px";
+    pop.style.left = (Math.max(8, left) + window.scrollX) + "px";
+  }
+
+  function drawDate() {
+    pop.textContent = "";
+    var head = el("div", "dp-head");
+    head.appendChild(btn("dp-nav", "‹", function () { move(0, -1); }, "이전 달"));
+    head.appendChild(el("div", "dp-title", view.getFullYear() + "년 " + (view.getMonth() + 1) + "월"));
+    head.appendChild(btn("dp-nav", "›", function () { move(0, 1); }, "다음 달"));
+    pop.appendChild(head);
+    var grid = el("div", "dp-grid");
+    grid.setAttribute("role", "grid");
+    WD.forEach(function (w, i) { grid.appendChild(el("span", "dp-wd" + (i === 0 ? " sun" : i === 6 ? " sat" : ""), w)); });
+    var first = new Date(view.getFullYear(), view.getMonth(), 1);
+    var start = new Date(first.getFullYear(), first.getMonth(), 1 - first.getDay());
+    var sel = ymd(parseDate(inp.value) || new Date(0)), now = ymd(today()), h = ymd(hi);
+    for (var k = 0; k < 42; k++) {
+      var d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + k), v = ymd(d);
+      var c = "dp-day" + (d.getMonth() !== view.getMonth() ? " out" : "") + (v === now ? " today" : "") + (v === sel ? " sel" : "") + (v === h ? " hi" : "") + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "");
+      var b = btn(c, String(d.getDate()), pick.bind(null, v), d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일");
+      b.setAttribute("data-date", v);
+      if (v === sel) b.setAttribute("aria-selected", "true");
+      grid.appendChild(b);
+    }
+    pop.appendChild(grid);
+    var foot = el("div", "dp-foot");
+    foot.appendChild(btn("dp-link", "지우기", function () { set(""); close(); }));
+    foot.appendChild(btn("dp-link strong", "오늘", function () { pick(ymd(today())); }));
+    pop.appendChild(foot);
+  }
+  function pick(v) { set(v); close(); }
+  function move(days, months) {
+    if (months) { hi = new Date(hi.getFullYear(), hi.getMonth() + months, Math.min(hi.getDate(), 28)); }
+    else hi = new Date(hi.getFullYear(), hi.getMonth(), hi.getDate() + days);
+    view = new Date(hi.getFullYear(), hi.getMonth(), 1);
+    drawDate();
+  }
+
+  function drawTime() {
+    pop.textContent = "";
+    var t = parseTime(inp.value);
+    var cols = el("div", "tp-cols");
+    function col(label, items, on, fn) {
+      var c = el("div", "tp-col");
+      c.setAttribute("aria-label", label);
+      items.forEach(function (it) {
+        var b = btn("tp-item" + (it[0] === on ? " sel" : ""), it[1], function () { fn(it[0]); });
+        c.appendChild(b);
+      });
+      cols.appendChild(c);
+      return c;
+    }
+    var base = t || (function () { var d = new Date(); return { h: d.getHours(), m: Math.floor(d.getMinutes() / 5) * 5 }; })();
+    function upd(h, m) { set(hm({ h: h, m: m })); drawTime(); }
+    var pm = base.h >= 12, h12 = base.h % 12 || 12;
+    col("오전/오후", [[0, "오전"], [1, "오후"]], t ? (pm ? 1 : 0) : -1, function (v) { upd(base.h % 12 + (v ? 12 : 0), base.m); });
+    var hours = []; for (var i = 1; i <= 12; i++) hours.push([i, String(i)]);
+    col("시", hours, t ? h12 : -1, function (v) { upd((v % 12) + (pm ? 12 : 0), base.m); });
+    var mins = []; for (var j = 0; j < 60; j += 5) mins.push([j, pad(j)]);
+    if (t && t.m % 5) { mins.push([t.m, pad(t.m)]); mins.sort(function (a, b) { return a[0] - b[0]; }); }
+    col("분", mins, t ? t.m : -1, function (v) { upd(base.h, v); });
+    pop.appendChild(cols);
+    var foot = el("div", "dp-foot");
+    foot.appendChild(btn("dp-link", "지우기", function () { set(""); close(); }));
+    foot.appendChild(btn("dp-link", "지금", function () { var d = new Date(); set(hm({ h: d.getHours(), m: d.getMinutes() })); drawTime(); }));
+    foot.appendChild(btn("dp-link strong", "확인", close));
+    pop.appendChild(foot);
+    pop.querySelectorAll(".tp-col").forEach(function (c) {
+      var s = c.querySelector(".sel");
+      if (s) c.scrollTop = s.offsetTop - c.offsetTop - c.clientHeight / 2 + s.offsetHeight / 2;
+    });
+  }
+
+  function open(i) {
+    if (inp === i && pop) return;
+    close();
+    inp = i;
+    pop = el("div", "dp-pop " + (kind(i) === "time" ? "tp" : "dp"));
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", kind(i) === "time" ? "시간 고르기" : "날짜 고르기");
+    pop.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+    document.body.appendChild(pop);
+    if (kind(i) === "time") drawTime();
+    else { hi = parseDate(i.value) || today(); view = new Date(hi.getFullYear(), hi.getMonth(), 1); drawDate(); }
+    i.setAttribute("aria-expanded", "true");
+    place();
+  }
+  function close() {
+    if (pop) pop.remove();
+    if (inp) inp.setAttribute("aria-expanded", "false");
+    pop = null; inp = null;
+  }
+
+  function normalize(i) {
+    var v = i.value.trim();
+    if (!v) return;
+    var out = kind(i) === "time" ? (parseTime(v) && hm(parseTime(v))) : (parseDate(v) && ymd(parseDate(v)));
+    if (out && out !== i.value) { var keep = inp; inp = i; set(out); inp = keep; }
+  }
+
+  function upgrade(i) {
+    if (i.getAttribute("data-picker")) return;
+    var k = i.type;
+    i.setAttribute("data-picker", k);
+    i.type = "text";
+    i.classList.add("dp-input");
+    i.setAttribute("inputmode", "numeric");
+    i.setAttribute("autocomplete", "off");
+    i.setAttribute("spellcheck", "false");
+    i.setAttribute("aria-haspopup", "dialog");
+    i.setAttribute("aria-expanded", "false");
+    if (!i.placeholder) i.placeholder = k === "time" ? "HH:MM" : "YYYY-MM-DD";
+    i.setAttribute("pattern", k === "time" ? "\\d{2}:\\d{2}" : "\\d{4}-\\d{2}-\\d{2}");
+    i.title = k === "time" ? "예: 08:30 또는 0830" : "예: 2026-12-18 또는 20261218";
+    var wrap = el("span", "dp-wrap");
+    i.parentNode.insertBefore(wrap, i);
+    wrap.appendChild(i);
+    var b = btn("dp-btn", null, function () { if (inp === i) close(); else { i.focus(); open(i); } }, k === "time" ? "시간 고르기" : "날짜 고르기");
+    b.innerHTML = k === "time" ? CLK : CAL;
+    b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+    wrap.appendChild(b);
+    i.addEventListener("click", function () { open(i); });
+    i.addEventListener("blur", function () { normalize(i); if (inp === i) close(); });
+    i.addEventListener("input", function () {
+      if (inp !== i || !pop) return;
+      if (k === "time") { if (parseTime(i.value)) drawTime(); return; }
+      var d = parseDate(i.value);
+      if (d) { hi = d; view = new Date(d.getFullYear(), d.getMonth(), 1); drawDate(); }
+    });
+    i.addEventListener("keydown", function (ev) {
+      if (ev.isComposing) return;
+      var on = inp === i && pop;
+      if (ev.key === "Escape" && on) { ev.preventDefault(); ev.stopPropagation(); close(); return; }
+      if (!on) {
+        if (ev.key === "ArrowDown" && (ev.altKey || !i.value)) { ev.preventDefault(); open(i); }
+        else if (ev.key === "Enter") normalize(i);
+        return;
+      }
+      if (k === "time") {
+        if (ev.key === "Enter") { ev.preventDefault(); normalize(i); close(); }
+        else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+          ev.preventDefault();
+          var t = parseTime(i.value) || { h: new Date().getHours(), m: 0 };
+          var mins = (t.h * 60 + t.m + (ev.key === "ArrowUp" ? 5 : -5) + 1440) % 1440;
+          set(hm({ h: Math.floor(mins / 60), m: mins % 60 })); drawTime();
+        }
+        return;
+      }
+      var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+      if (step) { ev.preventDefault(); move(step, 0); }
+      else if (ev.key === "PageUp" || ev.key === "PageDown") { ev.preventDefault(); move(0, ev.key === "PageUp" ? -1 : 1); }
+      else if (ev.key === "Enter") { ev.preventDefault(); pick(ymd(hi)); }
+    });
+  }
+
+  document.addEventListener("mousedown", function (ev) {
+    if (!pop) return;
+    if (pop.contains(ev.target) || (inp && inp.parentNode.contains(ev.target))) return;
+    close();
+  }, true);
+  window.addEventListener("resize", place);
+  window.addEventListener("scroll", place, true);
+
+  window.ewmPicker = function (root) {
+    (root || document).querySelectorAll('input[type="date"], input[type="time"]').forEach(upgrade);
+  };
+  window.ewmPicker(document);
 })();
