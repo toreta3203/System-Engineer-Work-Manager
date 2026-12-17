@@ -1,0 +1,31 @@
+[package]
+name = "ewm-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+description = "EWM 업무 관리 - 윈도우 데스크톱 프로그램 (Mac mini 서버 화면을 띄우는 창)"
+
+# 서버 워크스페이스와 따로 빌드한다 (루트 Cargo.toml 의 exclude).
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "2"
+url = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

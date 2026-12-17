@@ -14,6 +14,8 @@ members = [
     "crates/plugin-organizer",
     "crates/server",
 ]
+# 윈도우 데스크톱 프로그램(Tauri)은 따로 빌드한다: desktop/
+exclude = ["desktop"]
 
 [workspace.package]
 version = "0.1.0"

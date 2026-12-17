@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EWM 업무 관리</title>
+<style>
+  :root { color-scheme: dark; --bg: #1e1e1e; --panel: #252526; --line: #333336; --text: #d4d4d4; --muted: #9d9d9d; --accent: #f47c7c; --ok: #4ec9a0; --mono: "Cascadia Mono", Consolas, "D2Coding", monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 14px/1.6 "Malgun Gothic", "Segoe UI", -apple-system, sans-serif; }
+  .box { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px 26px; }
+  .mark { width: 30px; height: 30px; border-radius: 6px; background: var(--accent); color: #1e1e1e; font-weight: 700; display: grid; place-items: center; margin-bottom: 14px; }
+  h1 { font-size: 17px; margin: 0 0 6px; }
+  p { margin: 0 0 14px; color: var(--muted); }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  .prompt { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--bg); }
+  .prompt:focus-within { border-color: var(--accent); }
+  .prompt span { color: var(--accent); font: 700 14px var(--mono); }
+  .prompt input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 14px var(--mono); }
+  .row { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border-radius: 5px; padding: 8px 15px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1e1e1e; }
+  button:disabled { opacity: .6; cursor: progress; }
+  ul { margin: 0 0 4px; padding-left: 20px; }
+  li { margin: 3px 0; }
+  .err { color: var(--accent); font: 12.5px var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 10px 0 0; word-break: break-all; }
+  .addr { font-family: var(--mono); color: var(--ok); }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); border-right-color: transparent; display: inline-block; vertical-align: -3px; margin-right: 8px; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  [hidden] { display: none !important; }
+  .hint { font-size: 12.5px; color: var(--muted); margin-top: 14px; }
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="mark">업</div>
+
+  <section id="loading">
+    <h1><span class="spin"></span>서버에 연결하고 있습니다</h1>
+    <p class="addr" id="loading-addr"></p>
+  </section>
+
+  <section id="setup" hidden>
+    <h1>서버 주소</h1>
+    <p>Mac mini에서 실행 중인 업무 관리 서버의 주소를 입력하십시오.</p>
+    <form id="setup-form">
+      <label for="server">주소</label>
+      <div class="prompt"><span>&gt;</span><input id="server" autocomplete="off" spellcheck="false" required></div>
+      <div class="err" id="setup-err" hidden></div>
+      <div class="row">
+        <button class="primary" type="submit" id="connect">연결</button>
+        <button type="button" id="use-default">기본 주소로</button>
+      </div>
+    </form>
+    <p class="hint">트레이 아이콘 메뉴 '서버 주소 변경'에서 언제든 다시 바꿀 수 있습니다.</p>
+  </section>
+
+  <section id="fail" hidden>
+    <h1>Mac mini 서버에 연결할 수 없습니다</h1>
+    <p class="addr" id="fail-addr"></p>
+    <ul>
+      <li>이 PC에서 Tailscale이 켜져 있고 로그인되어 있는지 확인하십시오.</li>
+      <li>Mac mini가 켜져 있고 Tailscale에 연결되어 있는지 확인하십시오.</li>
+      <li>주소가 올바른지 확인하십시오.</li>
+    </ul>
+    <div class="err" id="fail-err"></div>
+    <div class="row">
+      <button class="primary" id="retry">다시 시도</button>
+      <button id="change">서버 주소 변경</button>
+    </div>
+    <p class="hint" id="auto"></p>
+  </section>
+</main>
+<script>
+(function () {
+  var invoke = window.__TAURI__.core.invoke;
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { server: "", def: "" }, timer = null, left = 0;
+  function show(id) { ["loading", "setup", "fail"].forEach(function (s) { $(s).hidden = s !== id; }); }
+
+  function connect(server) {
+    clearInterval(timer);
+    show("loading");
+    $("loading-addr").textContent = server;
+    return invoke("check_server", { url: server })
+      .then(function () { return invoke("open_server", { path: null }); })
+      .catch(function (e) {
+        show("fail");
+        $("fail-addr").textContent = server;
+        $("fail-err").textContent = String(e);
+        // 15초마다 다시 시도
+        left = 15;
+        $("auto").textContent = left + "초 뒤 다시 시도합니다.";
+        timer = setInterval(function () {
+          left -= 1;
+          if (left <= 0) { connect(state.server); return; }
+          $("auto").textContent = left + "초 뒤 다시 시도합니다.";
+        }, 1000);
+      });
+  }
+
+  function setup(msg) {
+    clearInterval(timer);
+    show("setup");
+    $("server").value = state.server;
+    $("setup-err").hidden = !msg;
+    $("setup-err").textContent = msg || "";
+    $("server").focus();
+    $("server").select();
+  }
+
+  $("setup-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    $("connect").disabled = true;
+    invoke("save_server", { url: $("server").value })
+      .then(function (saved) {
+        state.server = saved;
+        return invoke("check_server", { url: saved }).then(function () { return invoke("open_server", { path: null }); });
+      })
+      .catch(function (e) { setup(String(e)); })
+      .finally(function () { $("connect").disabled = false; });
+  });
+  $("use-default").addEventListener("click", function () { $("server").value = state.def; $("server").focus(); });
+  $("retry").addEventListener("click", function () { connect(state.server); });
+  $("change").addEventListener("click", function () { setup(""); });
+
+  invoke("get_settings").then(function (s) {
+    state.server = s.server;
+    state.def = s.default_server;
+    if (s.first_run || /[?&]setup=1/.test(location.search)) setup("");
+    else connect(s.server);
+  });
+})();
+</script>
+</body>
+</html>

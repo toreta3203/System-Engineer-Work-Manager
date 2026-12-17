@@ -1,0 +1,48 @@
+# 윈도우 데스크톱 프로그램(.exe 설치 파일) 빌드.
+# 결과물: Actions 실행 화면 아래 'Artifacts' 의 ewm-desktop-windows (NSIS 설치 파일).
+# 코드 서명은 하지 않으므로 설치 시 SmartScreen 경고가 뜰 수 있습니다 ('추가 정보' → '실행').
+name: desktop-windows
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 캐시
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: 시험
+        run: cargo test --locked
+
+      - name: 설치 파일 만들기
+        run: cargo tauri build --bundles nsis
+
+      - name: 결과물 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: ewm-desktop-windows
+          path: desktop/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30
