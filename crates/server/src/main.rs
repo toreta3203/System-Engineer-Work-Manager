@@ -8,6 +8,7 @@
 
 mod app;
 mod calendar;
+mod choices;
 mod markdown;
 mod notify;
 mod views;

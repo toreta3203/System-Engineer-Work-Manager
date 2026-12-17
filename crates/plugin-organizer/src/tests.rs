@@ -79,7 +79,7 @@ fn params(kv: &[(&str, &str)]) -> Params {
 }
 
 fn act(r: &Registry, id: &str, form: Params) -> ActionResult {
-    let ctx = ActionCtx { query: &NoQuery, writer: &NoWriter };
+    let ctx = ActionCtx { query: &NoQuery, writer: &NoWriter, choices: &Default::default() };
     r.actions[id].submit(&ctx, &form).unwrap()
 }
 
@@ -92,7 +92,7 @@ fn every_tab_renders_and_get_writes_nothing() {
         let v = r.pages["org"].render(&NoQuery, &params(&[("tab", tab)])).unwrap();
         assert!(!v.blocks.is_empty(), "{tab}");
     }
-    let ctx = ActionCtx { query: &NoQuery, writer: &NoWriter };
+    let ctx = ActionCtx { query: &NoQuery, writer: &NoWriter, choices: &Default::default() };
     for id in [
         "org-customer",
         "org-tech",

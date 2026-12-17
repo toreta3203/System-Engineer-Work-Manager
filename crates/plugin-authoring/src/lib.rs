@@ -1,10 +1,14 @@
 //! 작성 플러그인.
 //!
-//! - `/a/doc-new`  : 기술 문서 새로 쓰기 (속성 + 본문 → Obsidian vault에 .md 파일)
-//! - `/a/doc-edit` : 기술 문서 고치기 (파일 전체를 편집, 충돌 확인)
+//! - `/a/doc-new`  : 기술 문서 새로 쓰기. 기본 정보·속성·본문 7개 섹션을 토글로 나눠 받고, 저장할 때 Markdown 한 파일로 합친다.
+//! - `/a/doc-edit` : 기술 문서 고치기. 문서를 `##` 제목 기준으로 나눠 같은 토글로 보여 준다 (충돌 확인).
+//!   양식에 없는 섹션과 첫 섹션 앞 내용도 그대로 남고, 고치지 않은 부분은 글자 하나 바뀌지 않는다.
+//!   `?raw=1` 이면 예전처럼 파일 전체를 한 칸에서 고친다.
 //!
 //! 원본 쓰기는 코어의 `SourceWriter` 만 사용한다 (경로 검사·백업·충돌 확인은 코어가 맡음).
-//! 문서 속성 목록은 설정에서 바꿀 수 있다: 원본 options 의 `doc_properties = "customer,vendor,model,serial,os"`.
+//! 문서 속성 목록은 설정에서 바꿀 수 있다: 원본 options 의 `doc_properties = "customer,model,serial,os"`.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use ewm_core_api::*;
 
@@ -12,11 +16,42 @@ pub struct AuthoringPlugin;
 
 pub const ID: &str = "authoring";
 
-/// 작업문서 양식이 정해지기 전 임시 속성 목록.
+/// 기술 문서 양식의 속성 (키, 화면 이름). 작성자는 넣지 않는다. 작성일·수정일은 저장할 때 자동으로 넣는다.
 pub const DEFAULT_PROPERTIES: &[(&str, &str)] =
-    &[("customer", "고객사"), ("vendor", "제조사"), ("model", "모델"), ("serial", "시리얼 넘버"), ("os", "OS / 버전")];
+    &[("customer", "고객사"), ("model", "장비(모델)"), ("serial", "시리얼"), ("os", "OS / 버전")];
 
-pub const DEFAULT_BODY: &str = "## 작업 목적\n\n\n## 사전 점검\n\n```bash\n\n```\n\n## 작업 절차\n\n\n## 결과 / 확인\n\n";
+/// 본문 섹션 (이름, 안내, 고정 폭 글꼴 여부, 줄 수)
+pub const SECTIONS: &[(&str, &str, bool, u32)] = &[
+    ("개요", "무엇을, 왜 하는지 한두 줄", false, 3),
+    ("사전 조건", "필요한 계정·파일·USB·네트워크, 백업 여부", false, 5),
+    ("작업 절차", "1. 단계별로 적기\n\n```bash\n명령어는 이렇게 감싸기\n```", true, 12),
+    ("확인 방법", "정상 동작을 판단하는 명령과 기대 결과", true, 8),
+    ("롤백", "실패했을 때 되돌리는 방법", true, 6),
+    ("문제와 해결", "겪었던 오류와 조치 (장애 이력과 연결)", false, 5),
+    ("참고", "관련 문서 [[링크]], 벤더 문서", false, 3),
+];
+
+/// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
+pub const CHOICE_FIELDS: &[(&str, &str)] =
+    &[("category", "분류"), ("os", "OS / 버전"), ("model", "장비(모델)"), ("customer", "고객사"), ("tags", "태그")];
+
+/// 처음 쓰는 선택지.
+pub fn default_choices() -> BTreeMap<String, Vec<String>> {
+    let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    [
+        ("category", v(&["설치", "점검", "장애조치", "설정", "매뉴얼"])),
+        (
+            "os",
+            v(&["RHEL 8.10", "RHEL 9.4", "RHEL 9.6", "Rocky 9", "Ubuntu 22.04", "Windows Server 2022", "ESXi 8.0", "Proxmox VE 8"]),
+        ),
+        ("model", vec![]),
+        ("customer", vec![]),
+        ("tags", vec![]),
+    ]
+    .into_iter()
+    .map(|(k, l)| (k.to_string(), l))
+    .collect()
+}
 
 impl Plugin for AuthoringPlugin {
     fn manifest(&self) -> Manifest {
@@ -24,7 +59,7 @@ impl Plugin for AuthoringPlugin {
             id: ID.into(),
             name: "작성".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            requires_api: ApiVersion { major: 1, minor: 1 },
+            requires_api: ApiVersion { major: 1, minor: 4 },
         }
     }
 
@@ -83,31 +118,6 @@ fn yq(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// 입력값으로 Markdown 문서(Properties + 본문)를 만든다.
-pub fn build_markdown(title: &str, tags: &[String], props: &[(String, String)], date: &str, body: &str) -> String {
-    let mut md = String::from("---\n");
-    md.push_str(&format!("title: {}\n", yq(title)));
-    if !tags.is_empty() {
-        md.push_str("tags:\n");
-        for t in tags {
-            md.push_str(&format!("  - {}\n", yq(t)));
-        }
-    }
-    for (k, v) in props {
-        if !v.trim().is_empty() {
-            md.push_str(&format!("{k}: {}\n", yq(v.trim())));
-        }
-    }
-    if !date.trim().is_empty() {
-        md.push_str(&format!("date: {}\n", date.trim()));
-    }
-    md.push_str("---\n");
-    md.push_str(&format!("# {title}\n\n"));
-    md.push_str(body.replace("\r\n", "\n").trim_end());
-    md.push('\n');
-    md
-}
-
 fn parse_tags(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in s.split([',', ' ']).map(|t| t.trim().trim_start_matches('#')).filter(|t| !t.is_empty()) {
@@ -118,6 +128,412 @@ fn parse_tags(s: &str) -> Vec<String> {
     out
 }
 
+/// 오늘 날짜 (YYYY-MM-DD, 한국 시간)
+fn today() -> String {
+    let z = (unix_now() + 9 * 3600).div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 줄바꿈을 맞추고 앞뒤 빈 줄을 뗀 섹션 내용 (비교·화면용).
+fn norm(s: &str) -> String {
+    s.replace("\r\n", "\n").trim_start_matches('\n').trim_end().to_string()
+}
+
+fn section_heading(i: usize) -> String {
+    format!("{}. {}", i + 1, SECTIONS[i].0)
+}
+
+/// 섹션 제목에서 번호를 뗀 이름 ("3. 작업 절차" → "작업 절차").
+fn bare_heading(h: &str) -> &str {
+    h.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['.', ')']).trim()
+}
+
+// ---------------------------------------------------------------------------
+// 선택지
+// ---------------------------------------------------------------------------
+
+/// 칸별 선택지: 설정에서 관리하는 목록 + 이미 색인된 값(캘린더·Excel·문서).
+fn choice_options(ctx: &ActionCtx) -> BTreeMap<&'static str, Vec<String>> {
+    let defaults = default_choices();
+    let mut seen: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
+    let recs = ctx.query.list(&ListFilter::default(), ListOrder::Title, 5000).unwrap_or_default();
+    for r in &recs {
+        for (key, fields) in [("customer", &["customer"][..]), ("model", &["model", "모델"][..]), ("os", &["os"][..])] {
+            for f in fields {
+                if let Some(v) = r.fields.get(*f).map(|v| v.trim()) {
+                    if !v.is_empty() && v.chars().count() <= 60 && !v.chars().any(char::is_control) {
+                        seen.entry(key).or_default().insert(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let tags: BTreeSet<String> = ctx.query.tags("doc").unwrap_or_default().into_iter().map(|(t, _)| t).collect();
+    seen.insert("tags", tags);
+    CHOICE_FIELDS
+        .iter()
+        .map(|(k, _)| {
+            let mut out: Vec<String> = ctx.choices.get(*k).or(defaults.get(*k)).cloned().unwrap_or_default();
+            for v in seen.remove(k).unwrap_or_default() {
+                if out.len() >= 300 {
+                    break;
+                }
+                if !out.iter().any(|o| o.eq_ignore_ascii_case(&v)) {
+                    out.push(v);
+                }
+            }
+            (*k, out)
+        })
+        .collect()
+}
+
+fn field_kind(opts: &BTreeMap<&'static str, Vec<String>>, key: &str) -> FieldKind {
+    match opts.get(key) {
+        Some(o) => FieldKind::Choices { options: o.clone(), multi: key == "tags" },
+        None => FieldKind::Text,
+    }
+}
+
+fn group(label: &str, open: bool) -> FormField {
+    FormField::new(&format!("_g_{label}"), label, FieldKind::Group(open))
+}
+
+/// 기본 정보·속성 칸 (새 문서와 고치기가 같이 쓴다).
+fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> String, folder: Option<Vec<String>>) -> Vec<FormField> {
+    let opts = choice_options(ctx);
+    let mut fields = vec![group("기본 정보", true)];
+    if let Some(folders) = folder {
+        fields.push(
+            FormField::new("folder", "폴더", FieldKind::Suggest(folders))
+                .value(get("folder"))
+                .help("목록에서 고르거나 새 폴더 이름을 적으면 만들어져요. 비우면 최상위.")
+                .placeholder("예: Linux/RHEL"),
+        );
+        fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름으로도 쓰여요."));
+    } else {
+        fields.push(
+            FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름은 그대로 두고 문서 속 제목만 바뀌어요."),
+        );
+    }
+    fields.push(
+        FormField::new("category", "분류", field_kind(&opts, "category"))
+            .value(get("category"))
+            .placeholder("눌러서 고르거나 직접 입력"),
+    );
+    fields.push(group("속성", false).help("작성일·수정일은 저장할 때 자동으로 넣어요. 선택지는 설정 → 선택지 관리에서 더하고 뺄 수 있어요."));
+    for (k, label) in properties(src) {
+        let name = format!("prop_{k}");
+        let mut f = FormField::new(&name, &label, field_kind(&opts, &k)).value(get(&name));
+        if k == "os" {
+            f = f.placeholder("예: rhel 을 치면 RHEL 버전이 보여요");
+        }
+        fields.push(f);
+    }
+    fields.push(
+        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 여러 개. 예: linux, rhel, patch"),
+    );
+    fields
+}
+
+fn section_field(name: &str, i: Option<usize>, value: String) -> FormField {
+    let (code, rows, hint) = match i {
+        Some(i) => (SECTIONS[i].2, SECTIONS[i].3, Some(SECTIONS[i].1)),
+        None => (value.contains("```"), 8, None),
+    };
+    let rows = rows.max(value.lines().count() as u32 + 1).min(30);
+    let kind = if code { FieldKind::Code(rows) } else { FieldKind::TextArea(rows) };
+    let mut f = FormField::new(name, "", kind).value(value);
+    if let Some(h) = hint {
+        f = f.placeholder(h);
+    }
+    f
+}
+
+// ---------------------------------------------------------------------------
+// Markdown 나누기·합치기
+// ---------------------------------------------------------------------------
+
+/// 문서 조각: 머리말(Properties), 첫 섹션 앞 내용, `##` 섹션들.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocParts {
+    /// `---` 줄까지 포함한 머리말 원문. 없으면 빈 문자열.
+    pub fm_raw: String,
+    /// 머리말 안쪽 (구분선 제외)
+    pub fm_inner: Option<String>,
+    /// 첫 `##` 앞 원문 (# 제목 포함)
+    pub pre_raw: String,
+    /// 첫 줄의 `# 제목`
+    pub h1: Option<String>,
+    /// `# 제목` 을 뺀 첫 섹션 앞 내용
+    pub pre: String,
+    /// (제목, 원문(제목 줄 포함), 내용)
+    pub sections: Vec<(String, String, String)>,
+}
+
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start_matches(' ');
+    if line.len() - t.len() > 3 {
+        return None;
+    }
+    let c = t.chars().next()?;
+    if c != '`' && c != '~' {
+        return None;
+    }
+    let n = t.chars().take_while(|x| *x == c).count();
+    (n >= 3).then_some((c, n))
+}
+
+/// 문서를 머리말·첫 섹션 앞·`##` 섹션으로 나눈다. 코드 블록 안의 `##` 줄은 제목으로 보지 않는다.
+pub fn split_doc(text: &str) -> DocParts {
+    let text = text.replace("\r\n", "\n");
+    let (fm_raw, fm_inner, rest) = split_frontmatter(&text);
+    let mut pre_raw = String::new();
+    let mut sections: Vec<(String, String, String)> = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for line in rest.split_inclusive('\n') {
+        if let Some((c, n)) = fence_marker(line) {
+            match fence {
+                None => fence = Some((c, n)),
+                Some((fc, fnn)) if fc == c && n >= fnn && line.trim().chars().all(|x| x == c) => fence = None,
+                _ => {}
+            }
+        } else if fence.is_none() && line.starts_with("## ") {
+            sections.push((line[3..].trim().to_string(), line.to_string(), String::new()));
+            continue;
+        }
+        match sections.last_mut() {
+            Some(s) => {
+                s.1.push_str(line);
+                s.2.push_str(line);
+            }
+            None => pre_raw.push_str(line),
+        }
+    }
+    let (h1, pre) = {
+        let t = pre_raw.trim_start_matches('\n');
+        match t.split_once('\n').map(|(a, b)| (a, b)).unwrap_or((t, "")) {
+            (first, after) if first.starts_with("# ") => (Some(first[2..].trim().to_string()), norm(after)),
+            _ => (None, norm(&pre_raw)),
+        }
+    };
+    let sections = sections.into_iter().map(|(h, raw, body)| (h, raw, norm(&body))).collect();
+    DocParts { fm_raw, fm_inner, pre_raw, h1, pre, sections }
+}
+
+fn split_frontmatter(text: &str) -> (String, Option<String>, String) {
+    if let Some(after) = text.strip_prefix("---\n") {
+        let mut pos = 0;
+        for line in after.split_inclusive('\n') {
+            if matches!(line.trim_end(), "---" | "...") {
+                let end = 4 + pos + line.len();
+                return (text[..end].to_string(), Some(after[..pos].to_string()), text[end..].to_string());
+            }
+            pos += line.len();
+        }
+    }
+    (String::new(), None, text.to_string())
+}
+
+/// 머리말의 최상위 항목 (키, 원문 줄들). 주석처럼 키가 없는 줄은 키 None.
+fn fm_blocks(inner: &str) -> Vec<(Option<String>, String)> {
+    let mut out: Vec<(Option<String>, String)> = Vec::new();
+    for line in inner.split_inclusive('\n') {
+        let top = !line.starts_with([' ', '\t', '-']) && !line.starts_with('#');
+        let key = if top { line.split_once(':').map(|(k, _)| k.trim().to_string()).filter(|k| !k.is_empty()) } else { None };
+        match (key, out.last_mut()) {
+            (Some(k), _) => out.push((Some(k), line.to_string())),
+            (None, Some(last)) if !top => last.1.push_str(line),
+            (None, _) => out.push((None, line.to_string())),
+        }
+    }
+    out
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s[1..s.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+    } else if s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'') {
+        s[1..s.len() - 1].replace("''", "'")
+    } else {
+        s.to_string()
+    }
+}
+
+/// 머리말 항목의 값 (목록은 쉼표로 이어서).
+fn fm_value(raw: &str) -> String {
+    let mut lines = raw.lines();
+    let first = lines.next().unwrap_or("");
+    let rest = first.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+    if rest.is_empty() {
+        let items: Vec<String> = lines
+            .filter_map(|l| l.trim().strip_prefix('-').map(|v| unquote(v)))
+            .filter(|v| !v.is_empty())
+            .collect();
+        return items.join(", ");
+    }
+    if rest.starts_with('[') && rest.ends_with(']') {
+        return rest[1..rest.len() - 1].split(',').map(unquote).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", ");
+    }
+    unquote(rest)
+}
+
+fn fm_render(key: &str, value: &str) -> String {
+    match key {
+        "tags" => {
+            let mut s = String::from("tags:\n");
+            for t in parse_tags(value) {
+                s.push_str(&format!("  - {}\n", yq(&t)));
+            }
+            s
+        }
+        "created" | "updated" | "date" => format!("{key}: {}\n", value.trim()),
+        _ => format!("{key}: {}\n", yq(value.trim())),
+    }
+}
+
+/// 머리말에서 `updates` 의 키만 바꾼다. 값이 같으면 원문 그대로, 비우면 항목을 지운다. 다른 키는 건드리지 않는다.
+fn apply_fm(inner: &str, updates: &[(String, String)]) -> String {
+    let mut blocks = fm_blocks(inner);
+    if !inner.is_empty() && !inner.ends_with('\n') {
+        if let Some(b) = blocks.last_mut() {
+            b.1.push('\n');
+        }
+    }
+    for (k, v) in updates {
+        let want = if k == "tags" { parse_tags(v).join(", ") } else { v.trim().to_string() };
+        match blocks.iter().position(|(bk, _)| bk.as_deref() == Some(k.as_str())) {
+            Some(i) if fm_value(&blocks[i].1) == want => {}
+            Some(i) if want.is_empty() => {
+                blocks.remove(i);
+            }
+            Some(i) => blocks[i].1 = fm_render(k, &want),
+            None if want.is_empty() => {}
+            None => blocks.push((Some(k.clone()), fm_render(k, &want))),
+        }
+    }
+    blocks.into_iter().map(|(_, r)| r).collect()
+}
+
+fn fm_get(parts: &DocParts, key: &str) -> String {
+    parts
+        .fm_inner
+        .as_deref()
+        .map(|i| fm_blocks(i).into_iter().find(|(k, _)| k.as_deref() == Some(key)).map(|(_, r)| fm_value(&r)).unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// 새 문서: 머리말(제목·분류·속성·작성일·수정일·태그) + `# 제목` + 7개 섹션.
+pub fn build_new_doc(title: &str, category: &str, props: &[(String, String)], tags: &str, date: &str, sections: &[String]) -> String {
+    let mut updates = vec![("title".to_string(), title.to_string()), ("category".to_string(), category.to_string())];
+    updates.extend(props.iter().cloned());
+    updates.push(("created".into(), date.into()));
+    updates.push(("updated".into(), date.into()));
+    updates.push(("tags".into(), tags.into()));
+    let mut md = format!("---\n{}---\n# {title}\n", apply_fm("", &updates));
+    for (i, _) in SECTIONS.iter().enumerate() {
+        let body = norm(sections.get(i).map(String::as_str).unwrap_or(""));
+        md.push_str(&format!("\n## {}\n\n", section_heading(i)));
+        if !body.is_empty() {
+            md.push_str(&body);
+            md.push('\n');
+        }
+    }
+    md
+}
+
+/// 고치기 화면에서 받은 값.
+#[derive(Debug, Default, Clone)]
+pub struct EditInput {
+    pub meta: Vec<(String, String)>,
+    pub pre: String,
+    /// 원래 섹션 순서대로의 내용
+    pub sections: Vec<String>,
+    /// 양식에 있는데 문서에 없던 섹션 (제목, 내용). 내용이 있을 때만 붙인다.
+    pub added: Vec<(String, String)>,
+}
+
+/// 원래 문서에 고친 값을 반영한다. 고치지 않은 부분은 원문 그대로. 바뀐 게 없으면 None.
+pub fn apply_edit(original: &str, input: &EditInput, today: &str) -> Option<String> {
+    let parts = split_doc(original);
+    let old_title = {
+        let t = fm_get(&parts, "title");
+        if t.is_empty() { parts.h1.clone().unwrap_or_default() } else { t }
+    };
+    let new_title = input.meta.iter().find(|(k, _)| k == "title").map(|(_, v)| v.trim().to_string()).unwrap_or(old_title.clone());
+    let mut changed = false;
+
+    // 첫 섹션 앞 (# 제목 포함)
+    let h1_change = parts.h1.as_deref().is_some_and(|h| h == old_title && new_title != old_title && !new_title.is_empty());
+    let mut body = if norm(&input.pre) == parts.pre && !h1_change {
+        parts.pre_raw.clone()
+    } else {
+        changed = true;
+        let mut s = String::new();
+        if let Some(h) = &parts.h1 {
+            s.push_str(&format!("# {}\n\n", if h1_change { &new_title } else { h }));
+        }
+        let p = norm(&input.pre);
+        if !p.is_empty() {
+            s.push_str(&p);
+            s.push_str("\n\n");
+        }
+        s
+    };
+    for (i, (h, raw, content)) in parts.sections.iter().enumerate() {
+        let new = input.sections.get(i).map(|s| norm(s)).unwrap_or_else(|| content.clone());
+        if new == *content {
+            body.push_str(raw);
+        } else {
+            changed = true;
+            body.push_str(&format!("## {h}\n\n"));
+            if !new.is_empty() {
+                body.push_str(&new);
+                body.push_str("\n\n");
+            }
+        }
+    }
+    for (h, c) in &input.added {
+        let c = norm(c);
+        if c.is_empty() {
+            continue;
+        }
+        changed = true;
+        if !body.is_empty() && !body.ends_with("\n\n") {
+            body.push_str(if body.ends_with('\n') { "\n" } else { "\n\n" });
+        }
+        body.push_str(&format!("## {h}\n\n{c}\n\n"));
+    }
+    if changed {
+        body = format!("{}\n", body.trim_end());
+    }
+
+    let inner = parts.fm_inner.clone().unwrap_or_default();
+    // 머리말에 title 이 없고 # 제목 에서 가져온 제목을 그대로 두었으면 머리말에 넣지 않는다
+    let meta: Vec<(String, String)> = input
+        .meta
+        .iter()
+        .filter(|(k, v)| !(k == "title" && fm_get(&parts, "title").is_empty() && v.trim() == old_title))
+        .cloned()
+        .collect();
+    let mut new_inner = apply_fm(&inner, &meta);
+    let fm_changed = new_inner != inner && !(parts.fm_inner.is_none() && new_inner.is_empty());
+    if !changed && !fm_changed {
+        return None;
+    }
+    new_inner = apply_fm(&new_inner, &[("updated".into(), today.into())]);
+    let fm = if parts.fm_inner.is_some() && new_inner == inner { parts.fm_raw.clone() } else { format!("---\n{new_inner}---\n") };
+    Some(format!("{fm}{body}"))
+}
+
 // ---------------------------------------------------------------------------
 
 struct DocNew;
@@ -126,24 +542,12 @@ impl DocNew {
     fn form(&self, ctx: &ActionCtx, src: &WritableSource, v: &Params) -> Result<Form, QueryError> {
         let get = |k: &str| v.get(k).cloned().unwrap_or_default();
         let folders = ctx.writer.folders(&src.id).map_err(err)?;
-        let mut fields = vec![
-            FormField::new("folder", "폴더", FieldKind::Suggest(folders))
-                .value(get("folder"))
-                .help("목록에서 고르거나 새 폴더 이름을 적으면 만들어져요. 비우면 최상위.")
-                .placeholder("예: Linux/RHEL"),
-            FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름으로도 쓰여요."),
-            FormField::new("tags", "태그", FieldKind::Text).value(get("tags")).placeholder("예: linux, rhel, patch"),
-        ];
-        for (k, label) in properties(src) {
-            fields.push(FormField::new(&format!("prop_{k}"), &label, FieldKind::Text).value(get(&format!("prop_{k}"))));
+        let mut fields = meta_fields(ctx, src, &get, Some(folders));
+        for (i, _) in SECTIONS.iter().enumerate() {
+            let name = format!("sec_{}", i + 1);
+            fields.push(group(&section_heading(i), i == 0));
+            fields.push(section_field(&name, Some(i), get(&name)));
         }
-        fields.push(FormField::new("date", "작업일", FieldKind::Date).value(get("date")));
-        let body = v.get("body").cloned().unwrap_or_else(|| DEFAULT_BODY.to_string());
-        fields.push(
-            FormField::new("body", "본문 (Markdown)", FieldKind::Code(18))
-                .value(body)
-                .help("명령어는 ``` 로 감싸면 명령어 모아보기와 검색에 따로 잡혀요."),
-        );
         Ok(Form { action: "/a/doc-new".into(), fields, submit: "저장".into(), cancel: Some("/p/docs".into()) })
     }
 
@@ -169,28 +573,27 @@ impl ActionProvider for DocNew {
         let Some(src) = doc_source(ctx.writer) else {
             return Ok(ActionResult::Page(self.page(ctx, form, None)?));
         };
-        let title = form.get("title").map(|s| s.trim().to_string()).unwrap_or_default();
+        let get = |k: &str| form.get(k).cloned().unwrap_or_default();
+        let title = get("title").trim().to_string();
         let name = safe_file_name(&title);
         if name.is_empty() {
             return Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", "제목을 입력해 주세요.")))?));
         }
-        let folder = clean_folder(form.get("folder").map(String::as_str).unwrap_or(""));
+        let folder = clean_folder(&get("folder"));
         let rel = if folder.is_empty() { format!("{name}.md") } else { format!("{folder}/{name}.md") };
-        let tags = parse_tags(form.get("tags").map(String::as_str).unwrap_or(""));
-        let props: Vec<(String, String)> = properties(&src)
-            .into_iter()
-            .map(|(k, _)| {
-                let v = form.get(&format!("prop_{k}")).cloned().unwrap_or_default();
-                (k, v)
-            })
-            .collect();
-        let md = build_markdown(
-            &title,
-            &tags,
-            &props,
-            form.get("date").map(String::as_str).unwrap_or(""),
-            form.get("body").map(String::as_str).unwrap_or(""),
-        );
+        let props: Vec<(String, String)> = properties(&src).into_iter().map(|(k, _)| (k.clone(), get(&format!("prop_{k}")))).collect();
+        let mut sections: Vec<String> = (1..=SECTIONS.len()).map(|i| get(&format!("sec_{i}"))).collect();
+        // 예전 양식(본문 한 칸)으로 온 값은 개요 대신 본문 전체로 쓴다
+        let legacy = form.get("body").filter(|b| !b.trim().is_empty() && sections.iter().all(|s| s.trim().is_empty()));
+        let md = match legacy {
+            Some(b) => {
+                let head = build_new_doc(&title, &get("category"), &props, &get("tags"), &today(), &[]);
+                let fm_end = split_frontmatter(&head).0;
+                sections.clear();
+                format!("{fm_end}# {title}\n\n{}\n", norm(b))
+            }
+            None => build_new_doc(&title, &get("category"), &props, &get("tags"), &today(), &sections),
+        };
         match ctx.writer.write(&src.id, &rel, md.as_bytes(), None) {
             Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&format!("doc:{rel}"))) }),
             Err(WriteError::AlreadyExists(_)) => Ok(ActionResult::Page(self.page(
@@ -207,16 +610,13 @@ impl ActionProvider for DocNew {
 
 struct DocEdit;
 
+fn edit_url(uid: &str, raw: bool) -> String {
+    format!("/a/doc-edit?uid={}{}", url_encode(uid), if raw { "&raw=1" } else { "" })
+}
+
 impl DocEdit {
-    fn page(
-        &self,
-        title: &str,
-        uid: &str,
-        version: &FileVersion,
-        content: &str,
-        mut pre: Vec<Block>,
-        post: Vec<Block>,
-    ) -> PageView {
+    /// 파일 전체를 한 칸에서 고치는 화면.
+    fn raw_page(&self, title: &str, uid: &str, version: &FileVersion, content: &str, mut pre: Vec<Block>, post: Vec<Block>) -> PageView {
         pre.push(Block::Form(Form {
             action: "/a/doc-edit".into(),
             fields: vec![
@@ -230,7 +630,80 @@ impl DocEdit {
             cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
         }));
         pre.extend(post);
+        pre.push(Block::Actions(vec![("섹션별로 고치기".into(), edit_url(uid, false))]));
         PageView { title: format!("고치기: {title}"), blocks: pre }
+    }
+
+    /// `##` 섹션을 토글로 나눈 화면.
+    fn section_page(&self, ctx: &ActionCtx, title: &str, uid: &str, version: &FileVersion, text: &str) -> Result<PageView, QueryError> {
+        let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
+        let parts = split_doc(text);
+        let mut meta: BTreeMap<String, String> = BTreeMap::new();
+        meta.insert("title".into(), {
+            let t = fm_get(&parts, "title");
+            if t.is_empty() { parts.h1.clone().unwrap_or_else(|| title.to_string()) } else { t }
+        });
+        meta.insert("category".into(), fm_get(&parts, "category"));
+        meta.insert("tags".into(), fm_get(&parts, "tags"));
+        for (k, _) in properties(&src) {
+            meta.insert(format!("prop_{k}"), fm_get(&parts, &k));
+        }
+        let get = |k: &str| meta.get(k).cloned().unwrap_or_default();
+        let mut fields = vec![
+            FormField::new("uid", "", FieldKind::Hidden).value(uid),
+            FormField::new("version", "", FieldKind::Hidden).value(&version.0),
+            FormField::new("n", "", FieldKind::Hidden).value(parts.sections.len().to_string()),
+        ];
+        fields.extend(meta_fields(ctx, &src, &get, None));
+        for (i, (h, _, content)) in parts.sections.iter().enumerate() {
+            let t = SECTIONS.iter().position(|(name, ..)| *name == bare_heading(h));
+            fields.push(group(h, i == 0));
+            fields.push(section_field(&format!("s_{i}"), t, content.clone()));
+        }
+        let mut added = 0;
+        for (t, (name, ..)) in SECTIONS.iter().enumerate() {
+            if parts.sections.iter().any(|(h, ..)| bare_heading(h) == *name) {
+                continue;
+            }
+            let h = section_heading(t);
+            fields.push(group(&format!("{h} (문서에 없음)"), false).help("내용을 적으면 문서 끝에 이 섹션이 붙어요."));
+            fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
+            fields.push(section_field(&format!("a_{added}"), Some(t), String::new()));
+            added += 1;
+        }
+        fields.push(FormField::new("na", "", FieldKind::Hidden).value(added.to_string()));
+        fields.push(group("기타 (첫 섹션 앞 내용)", false).help("# 제목과 첫 ## 섹션 사이의 내용이에요. 양식에 없는 내용도 여기서 그대로 지켜져요."));
+        fields.push(section_field("pre", None, parts.pre.clone()));
+        Ok(PageView {
+            title: format!("고치기: {title}"),
+            blocks: vec![
+                Block::Form(Form {
+                    action: "/a/doc-edit".into(),
+                    fields,
+                    submit: "저장".into(),
+                    cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
+                }),
+                Block::Text("고치지 않은 섹션은 글자 하나 바뀌지 않아요. 저장하면 고치기 전 내용은 Mac mini에 백업돼요.".into()),
+                Block::Actions(vec![("문서 전체를 한 칸에서 고치기".into(), edit_url(uid, true))]),
+            ],
+        })
+    }
+}
+
+fn edit_input(form: &Params, src: &WritableSource) -> EditInput {
+    let get = |k: &str| form.get(k).cloned().unwrap_or_default();
+    let mut meta = vec![("title".to_string(), get("title")), ("category".to_string(), get("category"))];
+    for (k, _) in properties(src) {
+        meta.push((k.clone(), get(&format!("prop_{k}"))));
+    }
+    meta.push(("tags".into(), get("tags")));
+    let n: usize = get("n").parse().unwrap_or(0).min(500);
+    let na: usize = get("na").parse().unwrap_or(0).min(50);
+    EditInput {
+        meta,
+        pre: get("pre"),
+        sections: (0..n).map(|i| get(&format!("s_{i}"))).collect(),
+        added: (0..na).map(|i| (get(&format!("ah_{i}")), get(&format!("a_{i}")))).collect(),
     }
 }
 
@@ -245,12 +718,15 @@ impl ActionProvider for DocEdit {
             return Ok(PageView { title: "문서를 찾을 수 없음".into(), blocks: vec![notice("critical", "고칠 문서를 찾을 수 없어요.")] });
         };
         let (data, version) = ctx.writer.read(&rec.source.source_id, &rec.source.path).map_err(err)?;
-        Ok(self.page(&rec.title, &uid, &version, &String::from_utf8_lossy(&data), vec![], vec![]))
+        let text = String::from_utf8_lossy(&data);
+        if params.get("raw").is_some_and(|v| v == "1") {
+            return Ok(self.raw_page(&rec.title, &uid, &version, &text, vec![], vec![]));
+        }
+        self.section_page(ctx, &rec.title, &uid, &version, &text)
     }
 
     fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
         let uid = form.get("uid").cloned().unwrap_or_default();
-        let content = form.get("content").cloned().unwrap_or_default().replace("\r\n", "\n");
         let version = FileVersion(form.get("version").cloned().unwrap_or_default());
         let Some(rec) = locate(ctx, &uid)? else {
             return Ok(ActionResult::Page(PageView {
@@ -259,29 +735,60 @@ impl ActionProvider for DocEdit {
             }));
         };
         let (sid, path) = (&rec.source.source_id, &rec.source.path);
+        let saved = || ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&uid)) };
+        let conflict_msg = || {
+            notice(
+                "warning",
+                "편집하는 사이 다른 곳(다른 PC나 Obsidian)에서 이 문서가 바뀌었어요. 저장하지 않았어요. \
+                 아래 '지금 원본'을 참고해 내용을 합친 뒤 다시 저장하세요.",
+            )
+        };
+        let current_block = |data: &[u8], mine: &str| {
+            let fence = "`".repeat(mine.matches("```").count().max(1) + 3);
+            vec![Block::Heading("지금 원본".into()), Block::Markdown(format!("{fence}markdown\n{}\n{fence}", String::from_utf8_lossy(data)))]
+        };
+
+        // 섹션별 화면에서 온 값: 지금 원본에 고친 부분만 반영한다
+        let content = match form.get("content") {
+            Some(c) => c.replace("\r\n", "\n"),
+            None => {
+                let src = doc_source(ctx.writer).ok_or_else(|| QueryError("Obsidian 원본이 없습니다".into()))?;
+                let input = edit_input(form, &src);
+                let (data, current) = ctx.writer.read(sid, path).map_err(err)?;
+                let text = String::from_utf8_lossy(&data).to_string();
+                if current != version {
+                    // 내 수정본을 지금 원본 위에 다시 만들어 전체 편집 화면으로 보여 준다
+                    let mine = rebuild_full(&text, &input);
+                    return Ok(ActionResult::Page(self.raw_page(
+                        &rec.title,
+                        &uid,
+                        &current,
+                        &mine,
+                        vec![conflict_msg()],
+                        current_block(&data, &mine),
+                    )));
+                }
+                match apply_edit(&text, &input, &today()) {
+                    None => return Ok(saved()),
+                    Some(new) => new,
+                }
+            }
+        };
         match ctx.writer.write(sid, path, content.as_bytes(), Some(&version)) {
-            Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&uid)) }),
+            Ok(_) => Ok(saved()),
             Err(WriteError::Conflict(_)) => {
                 // 다른 곳에서 바뀜: 내 수정본은 그대로 두고, 지금 원본을 아래에 보여준다.
                 let (data, current) = ctx.writer.read(sid, path).map_err(err)?;
-                let fence = "`".repeat(content.matches("```").count().max(1) + 3);
-                Ok(ActionResult::Page(self.page(
+                Ok(ActionResult::Page(self.raw_page(
                     &rec.title,
                     &uid,
                     &current,
                     &content,
-                    vec![notice(
-                        "warning",
-                        "편집하는 사이 다른 곳(다른 PC나 Obsidian)에서 이 문서가 바뀌었어요. 저장하지 않았어요. \
-                         아래 '지금 원본'을 참고해 내용을 합친 뒤 다시 저장하세요.",
-                    )],
-                    vec![
-                        Block::Heading("지금 원본".into()),
-                        Block::Markdown(format!("{fence}markdown\n{}\n{fence}", String::from_utf8_lossy(&data))),
-                    ],
+                    vec![conflict_msg()],
+                    current_block(&data, &content),
                 )))
             }
-            Err(e) => Ok(ActionResult::Page(self.page(
+            Err(e) => Ok(ActionResult::Page(self.raw_page(
                 &rec.title,
                 &uid,
                 &version,
@@ -291,6 +798,29 @@ impl ActionProvider for DocEdit {
             ))),
         }
     }
+}
+
+/// 충돌 때 보여 줄 내 수정본: 지금 원본의 머리말에 내 속성을 넣고, 본문은 내가 쓴 섹션으로 다시 만든다.
+fn rebuild_full(current: &str, input: &EditInput) -> String {
+    let parts = split_doc(current);
+    let inner = apply_fm(&parts.fm_inner.clone().unwrap_or_default(), &input.meta);
+    let title = input.meta.iter().find(|(k, _)| k == "title").map(|(_, v)| v.clone()).unwrap_or_default();
+    let mut md = format!("---\n{inner}---\n# {title}\n\n");
+    let p = norm(&input.pre);
+    if !p.is_empty() {
+        md.push_str(&format!("{p}\n\n"));
+    }
+    // 섹션 제목은 내가 보던 문서 기준이라 알 수 없으므로 지금 원본의 제목을 순서대로 쓰고, 모자라면 번호만 붙인다.
+    for (i, s) in input.sections.iter().enumerate() {
+        let h = parts.sections.get(i).map(|x| x.0.clone()).unwrap_or_else(|| format!("섹션 {}", i + 1));
+        md.push_str(&format!("## {h}\n\n{}\n\n", norm(s)));
+    }
+    for (h, c) in &input.added {
+        if !norm(c).is_empty() {
+            md.push_str(&format!("## {h}\n\n{}\n\n", norm(c)));
+        }
+    }
+    format!("{}\n", md.trim_end())
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +847,17 @@ impl DashboardCardProvider for QuickWriteCard {
 mod tests {
     use super::*;
 
+    const SAMPLE: &str = "---\ntitle: \"[테스트] 커널\"\ncategory: \"점검\"\nvendor: HPE\ncustomer: \"테스트고객사\"\ndate: 2026-12-01\ncreated: 2026-12-17\nupdated: 2026-12-17\ntags:\n  - \"테스트\"\n  - \"커널\"\n---\n# [테스트] 커널\n\n> 안내 문구\n\n## 1. 개요\n\n커널을 올린다.\n\n## 3. 작업 절차\n\n```bash\n## 이건 코드 속 주석\nuname -r\n```\n\n## 메모 (양식 밖)\n\n자유 메모\n";
+
+    fn input_from(parts: &DocParts, meta: &[(&str, &str)]) -> EditInput {
+        EditInput {
+            meta: meta.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            pre: parts.pre.clone(),
+            sections: parts.sections.iter().map(|s| s.2.clone()).collect(),
+            added: vec![],
+        }
+    }
+
     #[test]
     fn file_names_are_safe() {
         assert_eq!(safe_file_name("  RHEL 9: GRUB/복구?  "), "RHEL 9- GRUB-복구-");
@@ -325,17 +866,91 @@ mod tests {
     }
 
     #[test]
-    fn markdown_has_properties_and_body() {
-        let md = build_markdown(
+    fn new_doc_has_properties_and_all_sections() {
+        let md = build_new_doc(
             "제목 \"따옴표\"",
-            &["linux".into(), "rhel".into()],
+            "점검",
             &[("customer".into(), "가나다".into()), ("serial".into(), "".into())],
-            "2026-12-15",
-            "본문\r\n```bash\nls\n```",
+            "#linux, rhel",
+            "2026-12-17",
+            &["개요 내용".into(), "".into(), "1. 단계\r\n```bash\nls\n```".into()],
         );
-        assert!(md.starts_with("---\ntitle: \"제목 \\\"따옴표\\\"\"\ntags:\n  - \"linux\"\n  - \"rhel\"\ncustomer: \"가나다\"\ndate: 2026-12-15\n---\n# 제목"));
-        assert!(!md.contains("serial"));
-        assert!(!md.contains('\r'));
+        assert!(md.starts_with(
+            "---\ntitle: \"제목 \\\"따옴표\\\"\"\ncategory: \"점검\"\ncustomer: \"가나다\"\ncreated: 2026-12-17\nupdated: 2026-12-17\ntags:\n  - \"linux\"\n  - \"rhel\"\n---\n# 제목"
+        ));
+        assert!(!md.contains("serial") && !md.contains('\r'));
+        assert!(md.contains("\n## 1. 개요\n\n개요 내용\n\n## 2. 사전 조건\n\n\n## 3. 작업 절차\n\n1. 단계\n```bash\nls\n```\n"));
+        assert!(md.trim_end().ends_with("## 7. 참고"));
+    }
+
+    #[test]
+    fn split_keeps_code_fences_and_preamble() {
+        let p = split_doc(SAMPLE);
+        assert_eq!(p.h1.as_deref(), Some("[테스트] 커널"));
+        assert_eq!(p.pre, "> 안내 문구");
+        let heads: Vec<&str> = p.sections.iter().map(|s| s.0.as_str()).collect();
+        assert_eq!(heads, vec!["1. 개요", "3. 작업 절차", "메모 (양식 밖)"]);
+        assert!(p.sections[1].2.contains("## 이건 코드 속 주석"));
+        // 조각을 이으면 원문 그대로
+        let joined: String = std::iter::once(p.fm_raw.clone())
+            .chain(std::iter::once(p.pre_raw.clone()))
+            .chain(p.sections.iter().map(|s| s.1.clone()))
+            .collect();
+        assert_eq!(joined, SAMPLE);
+        assert_eq!(fm_get(&p, "tags"), "테스트, 커널");
+        assert_eq!(fm_get(&p, "vendor"), "HPE");
+    }
+
+    #[test]
+    fn unchanged_edit_writes_nothing() {
+        let p = split_doc(SAMPLE);
+        let input = input_from(&p, &[("title", "[테스트] 커널"), ("category", "점검"), ("customer", "테스트고객사"), ("tags", "테스트, 커널")]);
+        assert_eq!(apply_edit(SAMPLE, &input, "2026-12-20"), None);
+        // 브라우저가 줄바꿈을 \r\n 으로 보내고 끝 공백이 붙어도 같은 내용으로 본다
+        let mut input2 = input.clone();
+        input2.sections[1] = format!("\r\n{}\r\n  ", p.sections[1].2.replace('\n', "\r\n"));
+        assert_eq!(apply_edit(SAMPLE, &input2, "2026-12-20"), None);
+    }
+
+    #[test]
+    fn edit_changes_only_what_was_touched() {
+        let p = split_doc(SAMPLE);
+        let mut input = input_from(&p, &[("title", "[테스트] 커널"), ("category", "장애조치"), ("customer", "테스트고객사"), ("model", "DL380"), ("tags", "테스트, 커널, rhel")]);
+        input.sections[0] = "커널을 올리고 재부팅한다.".into();
+        input.added = vec![("5. 롤백".into(), "이전 커널로 부팅".into()), ("6. 문제와 해결".into(), "  ".into())];
+        let out = apply_edit(SAMPLE, &input, "2026-12-20").unwrap();
+        // 관리하지 않는 키는 그대로, 고친 키만 바뀜
+        assert!(out.contains("vendor: HPE\n") && out.contains("date: 2026-12-01\n") && out.contains("created: 2026-12-17\n"));
+        assert!(out.contains("category: \"장애조치\"\n") && out.contains("model: \"DL380\"\n") && out.contains("updated: 2026-12-20\n"));
+        assert!(out.contains("tags:\n  - \"테스트\"\n  - \"커널\"\n  - \"rhel\"\n"));
+        // 본문: 고친 섹션만 바뀌고, 코드 블록·양식 밖 섹션·안내 문구는 그대로
+        assert!(out.contains("# [테스트] 커널\n\n> 안내 문구\n\n## 1. 개요\n\n커널을 올리고 재부팅한다.\n\n## 3. 작업 절차\n\n```bash\n## 이건 코드 속 주석\nuname -r\n```\n\n## 메모 (양식 밖)\n\n자유 메모\n\n## 5. 롤백\n\n이전 커널로 부팅\n"));
+        assert!(!out.contains("문제와 해결"));
+        // 다시 나눠도 같은 섹션
+        let again = split_doc(&out);
+        assert_eq!(again.sections.len(), 4);
+        assert_eq!(again.sections[1].2, p.sections[1].2);
+    }
+
+    #[test]
+    fn title_change_updates_h1_and_doc_without_frontmatter() {
+        let doc = "# 옛 제목\n\n본문\n";
+        let p = split_doc(doc);
+        assert!(p.fm_inner.is_none() && p.sections.is_empty() && p.pre == "본문");
+        let input = input_from(&p, &[("title", "새 제목"), ("category", "")]);
+        let out = apply_edit(doc, &input, "2026-12-20").unwrap();
+        assert_eq!(out, "---\ntitle: \"새 제목\"\nupdated: 2026-12-20\n---\n# 새 제목\n\n본문\n");
+        // 아무것도 안 바꾸면 머리말도 안 생긴다
+        let same = input_from(&p, &[("title", "옛 제목"), ("category", "")]);
+        assert_eq!(apply_edit(doc, &same, "2026-12-20"), None);
+    }
+
+    #[test]
+    fn frontmatter_values() {
+        assert_eq!(fm_value("tags: [a, \"b c\"]\n"), "a, b c");
+        assert_eq!(fm_value("title: 'it''s'\n"), "it's");
+        assert_eq!(fm_value("os: RHEL 9.6\n"), "RHEL 9.6");
+        assert_eq!(apply_fm("a: 1\n# 주석\nb: \"x\"\n", &[("b".into(), "".into()), ("c".into(), "새".into())]), "a: 1\n# 주석\nc: \"새\"\n");
     }
 
     #[test]
@@ -347,5 +962,7 @@ mod tests {
             options: [("doc_properties".to_string(), "customer=고객사, ticket".to_string())].into(),
         };
         assert_eq!(properties(&src), vec![("customer".into(), "고객사".into()), ("ticket".into(), "ticket".into())]);
+        assert_eq!(bare_heading("3. 작업 절차"), "작업 절차");
+        assert_eq!(today().len(), 10);
     }
 }

@@ -81,6 +81,116 @@
     });
   });
 
+  // --- 입력 칸 묶음(토글): 안에 내용이 있으면 '작성됨'
+  document.querySelectorAll("details.fgroup").forEach(function (d) {
+    var mark = d.querySelector(":scope > summary .filled");
+    if (!mark) return;
+    function update() {
+      var any = Array.prototype.some.call(
+        d.querySelectorAll(".fgroup-body input:not([type=hidden]):not([type=checkbox]), .fgroup-body textarea, .fgroup-body select"),
+        function (el) { return el.value.trim() !== ""; });
+      mark.hidden = !any;
+    }
+    d.addEventListener("input", update);
+    d.addEventListener("change", update);
+  });
+  // 주소의 #이름 이 접힌 묶음이면 펼친다
+  if (location.hash.length > 1) {
+    var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target && target.tagName === "DETAILS") target.open = true;
+  }
+
+  // --- 선택지 칸: 치는 글자와 맞는 선택지를 아래에 걸러 보여 주고, 누르면 채운다
+  function normKey(s) { return s.toLowerCase().replace(/[\s\-_.()/]/g, ""); }
+  document.querySelectorAll("input[data-choices]").forEach(function (inp) {
+    var box = document.getElementById(inp.getAttribute("data-choices"));
+    if (!box) return;
+    var multi = inp.hasAttribute("data-multi");
+    var buttons = Array.prototype.slice.call(box.querySelectorAll("button[data-v]"));
+    function parts() { return inp.value.split(","); }
+    function filter() {
+      var p = parts();
+      var q = normKey(multi ? p[p.length - 1] : inp.value);
+      var chosen = multi ? p.slice(0, -1).map(normKey) : [];
+      var shown = 0;
+      buttons.forEach(function (b) {
+        var v = normKey(b.getAttribute("data-v"));
+        var ok = shown < 40 && (!q || v.indexOf(q) !== -1) && chosen.indexOf(v) === -1;
+        if (!multi && q && v === q) ok = false; // 이미 고른 값이면 숨김
+        b.hidden = !ok;
+        if (ok) shown++;
+      });
+      box.hidden = shown === 0;
+    }
+    var hideTimer = null;
+    inp.addEventListener("focus", filter);
+    inp.addEventListener("input", filter);
+    inp.addEventListener("blur", function () {
+      hideTimer = setTimeout(function () { box.hidden = true; }, 250);
+    });
+    inp.addEventListener("keydown", function (ev) { if (ev.key === "Escape") box.hidden = true; });
+    // 누르는 동안 입력 칸의 포커스를 잃지 않게
+    box.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+    box.addEventListener("click", function (ev) {
+      var b = ev.target.closest("button[data-v]");
+      if (!b) return;
+      ev.preventDefault();
+      clearTimeout(hideTimer);
+      var v = b.getAttribute("data-v");
+      if (multi) {
+        var p = parts();
+        p.pop();
+        p.push(v);
+        inp.value = p.map(function (x) { return x.trim(); }).filter(Boolean).join(", ") + ", ";
+        inp.focus();
+        filter();
+      } else {
+        inp.value = v;
+        box.hidden = true;
+      }
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      if (!multi) box.hidden = true;
+    });
+  });
+
+  // --- 문서 보기: ## 섹션을 토글로. 넓은 화면은 모두 펼침, 폰(좁은 화면)은 첫 섹션만.
+  document.querySelectorAll(".md[data-sections]").forEach(function (md) {
+    var heads = Array.prototype.filter.call(md.children, function (el) { return el.tagName === "H2"; });
+    if (heads.length < 2) return;
+    var narrow = window.matchMedia && window.matchMedia("(max-width: 700px)").matches;
+    var all = [];
+    heads.forEach(function (h, i) {
+      var d = document.createElement("details");
+      d.className = "dsec";
+      d.open = !narrow || i === 0;
+      var sum = document.createElement("summary");
+      var body = document.createElement("div");
+      body.className = "dsec-body";
+      md.insertBefore(d, h);
+      var next = h.nextSibling;
+      sum.appendChild(h);
+      while (next && !(next.nodeType === 1 && next.tagName === "H2")) {
+        var n = next.nextSibling;
+        body.appendChild(next);
+        next = n;
+      }
+      d.appendChild(sum);
+      d.appendChild(body);
+      all.push(d);
+    });
+    var bar = document.createElement("div");
+    bar.className = "dsec-bar";
+    [["모두 펼치기", true], ["모두 접기", false]].forEach(function (x) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn secondary small";
+      b.textContent = x[0];
+      b.addEventListener("click", function () { all.forEach(function (d) { d.open = x[1]; }); });
+      bar.appendChild(b);
+    });
+    md.insertBefore(bar, all[0]);
+  });
+
   // --- 실시간 검색 (통합 검색 화면)
   var results = document.getElementById("results");
   var input = document.getElementById("q");

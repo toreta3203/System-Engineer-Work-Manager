@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 /// - 1.1: 원본 쓰기(`SourceWriter`), 입력 화면(`ActionProvider`, `Block::Form`, `Block::Notice`) 추가
 /// - 1.2: 입력 칸 `FieldKind::Checkbox` 추가
 /// - 1.3: 체크 목록 `CardContent::Checklist`, `Block::Checklist` 추가
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 3 };
+/// - 1.4: 입력 칸 묶음 `FieldKind::Group` (접고 펴는 토글), 걸러 보이는 선택지 `FieldKind::Choices`,
+///        `ActionCtx::choices` (설정에서 관리하는 칸별 선택지)
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 4 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -324,6 +326,12 @@ pub enum FieldKind {
     Hidden,
     /// 체크 상자 (1.2). 켜져 있으면 `value` 가 "1", 보낼 때도 켜져 있으면 "1" 이 간다.
     Checkbox,
+    /// 묶음 시작 (1.4). 이 칸부터 다음 묶음 전까지를 접고 펴는 토글로 묶는다. 제목은 `label`, 값은 보내지 않는다.
+    /// `true` 면 처음에 펼쳐 둔다. 안의 칸에 내용이 있으면 제목 옆에 '작성됨'이 보인다.
+    Group(bool),
+    /// 직접 입력하면서 아래에 일치하는 선택지가 걸러져 보이는 칸 (1.4). 목록에 없는 값도 그대로 쓸 수 있다.
+    /// `multi` 면 쉼표로 여러 개 (태그).
+    Choices { options: Vec<String>, multi: bool },
 }
 
 impl FormField {
@@ -426,6 +434,8 @@ pub trait SourceWriter: Send + Sync {
 pub struct ActionCtx<'a> {
     pub query: &'a dyn Query,
     pub writer: &'a dyn SourceWriter,
+    /// 설정 '선택지 관리'의 칸별 선택지 (1.4). 키 예: category, os, model, customer, tags
+    pub choices: &'a BTreeMap<String, Vec<String>>,
 }
 
 pub enum ActionResult {
@@ -557,10 +567,10 @@ mod tests {
 
     #[test]
     fn version_compat() {
-        let core = ApiVersion { major: 1, minor: 3 };
+        let core = ApiVersion { major: 1, minor: 4 };
         assert!(core.satisfies(ApiVersion { major: 1, minor: 0 }));
-        assert!(core.satisfies(ApiVersion { major: 1, minor: 3 }));
-        assert!(!core.satisfies(ApiVersion { major: 1, minor: 4 }));
+        assert!(core.satisfies(ApiVersion { major: 1, minor: 4 }));
+        assert!(!core.satisfies(ApiVersion { major: 1, minor: 5 }));
         assert!(!core.satisfies(ApiVersion { major: 2, minor: 0 }));
     }
 

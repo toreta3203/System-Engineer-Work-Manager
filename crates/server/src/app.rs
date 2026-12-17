@@ -32,6 +32,8 @@ pub struct App {
     pub calendars: Calendars,
     /// Slack 알림 (안 끝난 할 일)
     pub slack: crate::notify::Slack,
+    /// 문서 작성 칸의 선택지 (설정 '선택지 관리')
+    pub choices: crate::choices::Choices,
     /// OneDrive 자동 정리 (설정에 `[organizer]` 가 있을 때)
     pub organizer: Option<Arc<ewm_organizer::Service>>,
 }
@@ -76,9 +78,10 @@ impl App {
         let writer = FsWriter::new(&cfg.sources, &cfg.data_dir);
         let calendars = Calendars::new(&cfg);
         let slack = crate::notify::Slack::new(&cfg.data_dir);
+        let choices = crate::choices::Choices::new(&cfg.data_dir);
         // 끈 플러그인이면 주기 실행도 하지 않는다.
         let organizer = organizer.filter(|_| !cfg.plugins.disabled.iter().any(|d| d == ewm_plugin_organizer::ID));
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, organizer })
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, choices, organizer })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -98,6 +101,7 @@ pub fn router(app: Shared) -> Router {
         .route("/settings/reindex", post(reindex))
         .route("/settings/calendar", post(calendar_settings))
         .route("/settings/slack", post(slack_settings))
+        .route("/settings/choices", post(choice_settings))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
@@ -187,7 +191,8 @@ async fn action_page(
 ) -> Response {
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
-        let ctx = ActionCtx { query: a.query(), writer: &a.writer };
+        let choices = a.choices.snapshot();
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.render(&ctx, &params)));
         let view = match res {
             Ok(Ok(v)) => Ok(v),
@@ -234,7 +239,8 @@ async fn action_submit(
     }
     let r = blocking(&app, move |a| {
         let provider = a.registry.actions.get(&action)?;
-        let ctx = ActionCtx { query: a.query(), writer: &a.writer };
+        let choices = a.choices.snapshot();
+        let ctx = ActionCtx { query: a.query(), writer: &a.writer, choices: &choices };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.submit(&ctx, &form)));
         Some(match res {
             Ok(Ok(ActionResult::Saved { redirect })) => {
@@ -260,7 +266,8 @@ async fn action_submit(
 async fn settings(State(app): State<Shared>, Q(p): Q<BTreeMap<String, String>>) -> Html<String> {
     let msg = p.get("cal").cloned();
     let slack_msg = p.get("slack").cloned();
-    Html(blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref())).await)
+    let choice_msg = p.get("choice").cloned();
+    Html(blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref(), choice_msg.as_deref())).await)
 }
 
 #[derive(Deserialize)]
@@ -316,6 +323,34 @@ async fn calendar_settings(State(app): State<Shared>, headers: HeaderMap, Form(f
     })
     .await;
     Redirect::to(&format!("/settings?cal={}#calendar", ewm_core_api::url_encode(&msg))).into_response()
+}
+
+#[derive(Deserialize)]
+struct ChoiceForm {
+    /// add, remove, reset
+    op: String,
+    field: String,
+    #[serde(default)]
+    value: String,
+}
+
+async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<ChoiceForm>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let field = f.field.clone();
+    let msg = blocking(&app, move |a| {
+        let r = match f.op.as_str() {
+            "add" => a.choices.add(&f.field, &f.value),
+            "remove" => a.choices.remove(&f.field, &f.value),
+            "reset" => a.choices.reset(&f.field),
+            _ => Err("알 수 없는 요청".into()),
+        };
+        r.unwrap_or_else(|e| format!("오류: {e}"))
+    })
+    .await;
+    let anchor = if field.chars().all(|c| c.is_ascii_alphanumeric()) { format!("choice-{field}") } else { "choices".into() };
+    Redirect::to(&format!("/settings?choice={}#{anchor}", ewm_core_api::url_encode(&msg))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -531,6 +566,10 @@ mod tests {
         let (s, b) = get(&app, "/a/doc-new?folder=Linux").await;
         assert_eq!(s, StatusCode::OK);
         assert!(b.contains("name=\"prop_customer\"") && b.contains("value=\"Linux\""));
+        // 토글 양식: 기본 정보 펼침, 7개 섹션, 선택지
+        assert!(b.contains("<details class=\"fgroup\" open") && b.contains("1. 개요") && b.contains("7. 참고"));
+        assert!(b.contains("name=\"sec_3\"") && b.contains("data-v=\"RHEL 9.6\"") && b.contains("data-v=\"장애조치\""));
+        assert!(!b.contains("name=\"date\"") && !b.contains("작성자"));
 
         // 다른 사이트에서 보낸 요청은 거절
         let (s, _, _) = post(&app, "/a/doc-new", &[("title", "x")], Some("https://evil.example")).await;
@@ -541,14 +580,16 @@ mod tests {
             ("title", "멀티패스 점검: 절차"),
             ("tags", "linux, storage"),
             ("prop_customer", "가나다전자"),
-            ("date", "2026-12-15"),
-            ("body", "## 점검\n\n```bash\nmultipath -ll\n```"),
+            ("category", "점검"),
+            ("sec_1", "멀티패스 상태 점검"),
+            ("sec_3", "```bash\nmultipath -ll\n```"),
         ];
         let (s, loc, _) = post(&app, "/a/doc-new", &form, Some("https://ewm.test")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let path = dir.path().join("vault/Linux/새폴더/멀티패스 점검- 절차.md");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("customer: \"가나다전자\"") && text.contains("multipath -ll"));
+        assert!(text.contains("category: \"점검\"\n") && text.contains("## 3. 작업 절차\n\n```bash") && text.contains("## 7. 참고"));
         // 바로 검색됨
         let (_, b) = get(&app, &loc).await;
         assert!(b.contains("멀티패스 점검: 절차"));
@@ -559,12 +600,37 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert!(b.contains("이미 있어요"));
 
-        // 고치기: 화면 → 다른 곳에서 바뀜 → 충돌 → 다시 저장
+        // 고치기 (섹션별): 그대로 저장하면 파일이 안 바뀌고, 한 섹션만 고치면 그 부분만 바뀐다
         let uid = ewm_core_api::url_encode("doc:Linux/새폴더/멀티패스 점검- 절차.md");
+        let uid_raw = "doc:Linux/새폴더/멀티패스 점검- 절차.md";
         let (_, b) = get(&app, &format!("/a/doc-edit?uid={uid}")).await;
+        assert!(b.contains("name=\"s_2\"") && b.contains("3. 작업 절차") && b.contains("기타 (첫 섹션 앞 내용)"));
+        let field = |b: &str, name: &str| -> String {
+            let tag = b.split(&format!("name=\"{name}\"")).nth(1).unwrap();
+            if let Some(v) = tag.split_once('>').map(|x| x.0).and_then(|t| t.split("value=\"").nth(1)) {
+                return v.split('"').next().unwrap().replace("&quot;", "\"").replace("&amp;", "&");
+            }
+            let v = tag.split_once('>').unwrap().1.split("</textarea>").next().unwrap();
+            v.trim_start_matches('\n').replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+        };
+        let names = ["uid", "version", "n", "na", "title", "category", "prop_customer", "prop_model", "prop_serial", "prop_os", "tags", "pre", "s_0", "s_1", "s_2", "s_3", "s_4", "s_5", "s_6"];
+        let mut vals: Vec<(String, String)> = names.iter().map(|n| (n.to_string(), field(&b, n))).collect();
+        let body: Vec<(&str, &str)> = vals.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let (s, _, _) = post(&app, "/a/doc-edit", &body, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "그대로 저장하면 바뀌지 않아야 함");
+        vals.iter_mut().find(|(k, _)| k == "s_3").unwrap().1 = "systemctl status multipathd".into();
+        let body: Vec<(&str, &str)> = vals.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let (s, _, _) = post(&app, "/a/doc-edit", &body, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let edited = std::fs::read_to_string(&path).unwrap();
+        assert!(edited.contains("## 4. 확인 방법\n\nsystemctl status multipathd\n\n## 5. 롤백") && edited.contains("```bash\nmultipath -ll\n```"));
+        let text = edited;
+
+        // 고치기 (전체): 화면 → 다른 곳에서 바뀜 → 충돌 → 다시 저장
+        let (_, b) = get(&app, &format!("/a/doc-edit?uid={uid}&raw=1")).await;
         let version = b.split("name=\"version\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         std::fs::write(&path, format!("{text}\n다른 PC에서 추가\n")).unwrap();
-        let uid_raw = "doc:Linux/새폴더/멀티패스 점검- 절차.md";
         let (s, _, b) =
             post(&app, "/a/doc-edit", &[("uid", uid_raw), ("version", &version), ("content", "덮어쓰기")], None).await;
         assert_eq!(s, StatusCode::OK);

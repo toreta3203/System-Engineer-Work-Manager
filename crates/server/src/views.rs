@@ -2,7 +2,7 @@
 
 use ewm_core::plugins::PluginState;
 use ewm_core_api::{
-    relative_time, unix_now, url_encode, Block, Card, CardContent, Checklist, FieldKind, Form, Item, PageView, CORE_API_VERSION,
+    relative_time, unix_now, url_encode, Block, Card, CardContent, Checklist, FieldKind, Form, FormField, Item, PageView, CORE_API_VERSION,
 };
 use maud::{html, Markup, PreEscaped, DOCTYPE};
 
@@ -243,7 +243,7 @@ fn block(b: &Block) -> Markup {
         Block::Chips(chips) => html! {
             div.chips { @for (name, href, on) in chips { a.chip.on[*on] href=(href) { (name) } } }
         },
-        Block::Markdown(md) => html! { div.md { (PreEscaped(markdown::render(md))) } },
+        Block::Markdown(md) => html! { div.md data-sections { (PreEscaped(markdown::render(md))) } },
         Block::Actions(list) => html! {
             div.actions { @for (name, href) in list { a.btn href=(href) { (name) } } }
         },
@@ -296,44 +296,86 @@ fn calendar(c: &ewm_core_api::CalendarView) -> Markup {
 }
 
 fn form(f: &Form) -> Markup {
+    // 묶음(FieldKind::Group)마다 칸을 나눈다. 첫 묶음 앞의 칸은 묶지 않는다.
+    let mut groups: Vec<(Option<&FormField>, Vec<&FormField>)> = vec![(None, Vec::new())];
+    for fd in &f.fields {
+        if matches!(fd.kind, FieldKind::Group(_)) {
+            groups.push((Some(fd), Vec::new()));
+        } else {
+            groups.last_mut().unwrap().1.push(fd);
+        }
+    }
     html! {
         form.form method="post" action=(f.action) accept-charset="utf-8" {
-            @for fd in &f.fields {
-                @if fd.kind == FieldKind::Hidden {
-                    input type="hidden" name=(fd.name) value=(fd.value);
-                } @else if fd.kind == FieldKind::Checkbox {
-                    label.field.check {
-                        input type="checkbox" name=(fd.name) value="1" checked[fd.value == "1"];
-                        span { (fd.label) @if let Some(h) = &fd.help { span.help { (h) } } }
-                    }
-                } @else {
-                    label.field {
-                        span.label { (fd.label) @if fd.required { em.req { " *" } } }
-                        @match &fd.kind {
-                            FieldKind::Text => input type="text" name=(fd.name) value=(fd.value) required[fd.required]
-                                placeholder=[fd.placeholder.as_deref()] autocomplete="off";,
-                            FieldKind::Date => input type="date" name=(fd.name) value=(fd.value) required[fd.required] data-today[fd.name == "date"];,
-                            FieldKind::TextArea(rows) => textarea name=(fd.name) rows=(rows) required[fd.required]
-                                placeholder=[fd.placeholder.as_deref()] { (fd.value) },
-                            FieldKind::Code(rows) => textarea.code name=(fd.name) rows=(rows) required[fd.required]
-                                spellcheck="false" autocapitalize="off" autocorrect="off" { (fd.value) },
-                            FieldKind::Suggest(opts) => {
-                                input type="text" name=(fd.name) value=(fd.value) required[fd.required]
-                                    placeholder=[fd.placeholder.as_deref()] list=(format!("dl-{}", fd.name)) autocomplete="off";
-                                datalist id=(format!("dl-{}", fd.name)) { @for o in opts { option value=(o) {} } }
-                            },
-                            FieldKind::Select(opts) => select name=(fd.name) required[fd.required] {
-                                @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
-                            },
-                            FieldKind::Hidden | FieldKind::Checkbox => {},
+            @for (head, fields) in &groups {
+                @match head {
+                    Some(g) => {
+                        @let open = matches!(g.kind, FieldKind::Group(true));
+                        @let filled = fields.iter().any(|fd| fd.kind != FieldKind::Hidden && !fd.value.trim().is_empty());
+                        details.fgroup open[open] {
+                            summary {
+                                span.fgroup-title { (g.label) }
+                                span.filled hidden[!filled] { "작성됨" }
+                            }
+                            @if let Some(h) = &g.help { p.help { (h) } }
+                            div.fgroup-body { @for fd in fields { (form_field(fd)) } }
                         }
-                        @if let Some(h) = &fd.help { span.help { (h) } }
-                    }
+                    },
+                    None => { @for fd in fields { (form_field(fd)) } },
                 }
             }
             div.actions.form-actions {
                 button.btn type="submit" { (f.submit) }
                 @if let Some(c) = &f.cancel { a.btn.secondary href=(c) { "취소" } }
+            }
+        }
+    }
+}
+
+fn form_field(fd: &FormField) -> Markup {
+    html! {
+        @if fd.kind == FieldKind::Hidden {
+            input type="hidden" name=(fd.name) value=(fd.value);
+        } @else if fd.kind == FieldKind::Checkbox {
+            label.field.check {
+                input type="checkbox" name=(fd.name) value="1" checked[fd.value == "1"];
+                span { (fd.label) @if let Some(h) = &fd.help { span.help { (h) } } }
+            }
+        } @else {
+            label.field {
+                @if !fd.label.is_empty() { span.label { (fd.label) @if fd.required { em.req { " *" } } } }
+                @match &fd.kind {
+                    FieldKind::Text => input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                        placeholder=[fd.placeholder.as_deref()] autocomplete="off";,
+                    FieldKind::Date => input type="date" name=(fd.name) value=(fd.value) required[fd.required] data-today[fd.name == "date"];,
+                    // 줄바꿈으로 시작하는 값은 브라우저가 첫 줄바꿈을 버리므로 하나 더 넣는다
+                    FieldKind::TextArea(rows) => textarea name=(fd.name) rows=(rows) required[fd.required]
+                        placeholder=[fd.placeholder.as_deref()] { (if fd.value.starts_with('\n') { "\n" } else { "" }) (fd.value) },
+                    FieldKind::Code(rows) => textarea.code name=(fd.name) rows=(rows) required[fd.required]
+                        placeholder=[fd.placeholder.as_deref()]
+                        spellcheck="false" autocapitalize="off" autocorrect="off" { (if fd.value.starts_with('\n') { "\n" } else { "" }) (fd.value) },
+                    FieldKind::Suggest(opts) => {
+                        input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                            placeholder=[fd.placeholder.as_deref()] list=(format!("dl-{}", fd.name)) autocomplete="off";
+                        datalist id=(format!("dl-{}", fd.name)) { @for o in opts { option value=(o) {} } }
+                    },
+                    FieldKind::Select(opts) => select name=(fd.name) required[fd.required] {
+                        @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
+                    },
+                    FieldKind::Choices { options, multi } => {
+                        @let id = format!("ch-{}", fd.name);
+                        input type="text" name=(fd.name) value=(fd.value) required[fd.required]
+                            placeholder=[fd.placeholder.as_deref()] autocomplete="off" autocapitalize="off"
+                            data-choices=(id) data-multi[*multi];
+                        @if !options.is_empty() {
+                            div.choices id=(id) hidden {
+                                @for o in options { button.chip type="button" data-v=(o) { (o) } }
+                            }
+                        }
+                    },
+                    FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) => {},
+                }
+                @if let Some(h) = &fd.help { span.help { (h) } }
             }
         }
     }
@@ -546,7 +588,7 @@ pub fn not_found(app: &App) -> String {
     layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
 }
 
-pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>) -> String {
+pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choice_msg: Option<&str>) -> String {
     let st = app.indexer.status();
     let now = unix_now();
     let body = html! {
@@ -626,6 +668,7 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>) -> St
         }
 
         (slack_section(app, slack_msg, now))
+        (choices_section(app, choice_msg))
 
         h2.section { "색인" }
         dl.props {
@@ -679,6 +722,46 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>) -> St
         p.muted { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 지워도 다시 만들 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
+}
+
+fn choices_section(app: &App, msg: Option<&str>) -> Markup {
+    let map = app.choices.snapshot();
+    html! {
+        h2.section #choices { "선택지 관리 (문서 작성)" }
+        p.muted { "문서를 쓸 때 칸에 글자를 치면 아래에 맞는 선택지가 걸러져 보여요. 목록에 없는 값도 그대로 쓸 수 있어요. \
+                   고객사·장비·태그는 캘린더·Excel·문서에 이미 있는 값도 함께 보여요 (여기에는 직접 더한 것만 나와요)." }
+        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+        @for (key, label) in ewm_plugin_authoring::CHOICE_FIELDS {
+            @let list = map.get(*key).cloned().unwrap_or_default();
+            details.fgroup.choice-admin id=(format!("choice-{key}")) {
+                summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } }
+                div.fgroup-body {
+                    @if list.is_empty() { p.muted { "직접 더한 선택지가 없어요." } }
+                    div.choice-list {
+                        @for v in &list {
+                            form.chip-form method="post" action="/settings/choices" {
+                                input type="hidden" name="op" value="remove";
+                                input type="hidden" name="field" value=(key);
+                                input type="hidden" name="value" value=(v);
+                                span.chip { (v) button.chip-x type="submit" title="빼기" aria-label=(format!("{v} 빼기")) { "×" } }
+                            }
+                        }
+                    }
+                    form.inline-add method="post" action="/settings/choices" {
+                        input type="hidden" name="op" value="add";
+                        input type="hidden" name="field" value=(key);
+                        input type="text" name="value" placeholder="더할 선택지 (쉼표로 여러 개)" autocomplete="off" required;
+                        button.btn.secondary type="submit" { "더하기" }
+                    }
+                    form method="post" action="/settings/choices" onsubmit="return confirm('이 칸의 선택지를 기본값으로 되돌릴까요?')" {
+                        input type="hidden" name="op" value="reset";
+                        input type="hidden" name="field" value=(key);
+                        button.linkish type="submit" { "기본값으로 되돌리기" }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
