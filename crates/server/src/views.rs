@@ -316,10 +316,14 @@ fn form(f: &Form) -> Markup {
                         details.fgroup open[open] {
                             summary {
                                 span.fgroup-title { (g.label) }
+                                @if let Some(h) = &g.help { (info_button(h)) }
                                 span.filled hidden[!filled] { "작성됨" }
+                                span.chev aria-hidden="true" {}
                             }
-                            @if let Some(h) = &g.help { p.help { (h) } }
-                            div.fgroup-body { @for fd in fields { (form_field(fd)) } }
+                            div.fgroup-body {
+                                @if let Some(h) = &g.help { p.hint hidden { (h) } }
+                                @for fd in fields { (form_field(fd)) }
+                            }
                         }
                     },
                     None => { @for fd in fields { (form_field(fd)) } },
@@ -339,6 +343,15 @@ fn form(f: &Form) -> Markup {
     }
 }
 
+/// 설명은 늘 보이지 않고 ⓘ 를 눌렀을 때만 펼친다 (화면을 깔끔하게).
+fn label_info(label: &str, help: &str) -> Markup {
+    html! { span.label-row { span.label { (label) } (info_button(help)) } }
+}
+
+fn info_button(help: &str) -> Markup {
+    html! { button.info type="button" title=(help) aria-label="설명 보기" aria-expanded="false" { "i" } }
+}
+
 fn form_field(fd: &FormField) -> Markup {
     html! {
         @if fd.kind == FieldKind::Hidden {
@@ -346,11 +359,16 @@ fn form_field(fd: &FormField) -> Markup {
         } @else if fd.kind == FieldKind::Checkbox {
             label.field.check {
                 input type="checkbox" name=(fd.name) value="1" checked[fd.value == "1"];
-                span { (fd.label) @if let Some(h) = &fd.help { span.help { (h) } } }
+                span { (fd.label) @if let Some(h) = &fd.help { (info_button(h)) span.hint hidden { (h) } } }
             }
         } @else {
             label.field {
-                @if !fd.label.is_empty() { span.label { (fd.label) @if fd.required { em.req { " *" } } } }
+                @if !fd.label.is_empty() {
+                    span.label-row {
+                        span.label { (fd.label) @if fd.required { em.req { " *" } } }
+                        @if let Some(h) = &fd.help { (info_button(h)) }
+                    }
+                }
                 @match &fd.kind {
                     FieldKind::Text => input type="text" name=(fd.name) value=(fd.value) required[fd.required]
                         placeholder=[fd.placeholder.as_deref()] autocomplete="off";,
@@ -382,7 +400,10 @@ fn form_field(fd: &FormField) -> Markup {
                     },
                     FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) | FieldKind::Submit(_) => {},
                 }
-                @if let Some(h) = &fd.help { span.help { (h) } }
+                @if let Some(h) = &fd.help {
+                    // 제목이 없는 칸(본문 섹션 등)은 설명을 숨기지 않고 짧게 보인다
+                    @if fd.label.is_empty() { span.help { (h) } } @else { span.hint hidden { (h) } }
+                }
             }
         }
     }
@@ -652,9 +673,9 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
                         input type="hidden" name="id" value=(id);
                         input type="hidden" name="op" value="save";
                         label.field {
-                            span.label { "iCal 형식의 비공개 주소" }
+                            (label_info("iCal 형식의 비공개 주소", "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장됩니다."))
                             input type="password" name="url" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" autocomplete="off" required;
-                            span.help { "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장됩니다." }
+                            span.hint hidden { "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장됩니다." }
                         }
                         div.actions { button.btn type="submit" { "저장하고 가져오기" } }
                     }
@@ -727,7 +748,7 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
             dt { "설정 파일" } dd.path { (app.config_path.display()) }
             dt { "서버 주소" } dd { (app.cfg.server.bind) ":" (app.cfg.server.port) }
         }
-        p.muted { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 지워도 다시 만들 수 있습니다." }
+        p.lead { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 다시 만들 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
 }
@@ -737,9 +758,7 @@ fn ai_section(app: &App, msg: Option<&str>) -> Markup {
     let model = app.ai.model();
     html! {
         h2.section #ai { "AI 정리 (OpenAI)" }
-        p.muted { "문서 작성·수정 화면에서 'AI 정리 요청'을 누르면 본문을 OpenAI(ChatGPT) API로 보내 문장을 다듬고, \
-                   원문과 비교한 후 저장할 수 있습니다. 문서 내용은 버튼을 누를 때에만 전송되며, 속성(Properties)은 전송하지 않습니다. \
-                   API 사용량에 따라 OpenAI 요금이 부과됩니다 (ChatGPT 구독과 별도)." }
+        p.lead { "'AI 정리 요청'을 누를 때에만 문서 본문을 OpenAI로 전송합니다. 사용량에 따라 요금이 부과됩니다." }
         @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
         div.form {
             dl.props {
@@ -750,18 +769,18 @@ fn ai_section(app: &App, msg: Option<&str>) -> Markup {
             form method="post" action="/settings/ai" {
                 input type="hidden" name="op" value="key";
                 label.field {
-                    span.label { "OpenAI API 키" }
+                    (label_info("OpenAI API 키", "platform.openai.com → API keys 에서 발급한 키를 입력하십시오. 이 Mac mini에만 저장됩니다."))
                     input type="password" name="key" placeholder="sk-…" autocomplete="off" required;
-                    span.help { "platform.openai.com → API keys 에서 발급한 키를 입력하십시오. 이 Mac mini에만 저장됩니다." }
+                    span.hint hidden { "platform.openai.com → API keys 에서 발급한 키를 입력하십시오. 이 Mac mini에만 저장됩니다." }
                 }
                 div.actions { button.btn type="submit" { "키 저장" } }
             }
             form method="post" action="/settings/ai" {
                 input type="hidden" name="op" value="model";
                 label.field {
-                    span.label { "모델" }
+                    (label_info("모델", "연결 테스트에서 사용 가능한 모델 목록을 확인할 수 있습니다."))
                     input type="text" name="model" value=(model) autocomplete="off" autocapitalize="off" required;
-                    span.help { "연결 테스트에서 사용 가능한 모델 목록을 확인할 수 있습니다." }
+                    span.hint hidden { "연결 테스트에서 사용 가능한 모델 목록을 확인할 수 있습니다." }
                 }
                 div.actions { button.btn.secondary type="submit" { "모델 저장" } }
             }
@@ -785,13 +804,12 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
     let map = app.choices.snapshot();
     html! {
         h2.section #choices { "선택지 관리 (문서 작성)" }
-        p.muted { "문서 작성 시 항목에 글자를 입력하면 일치하는 선택지가 아래에 표시됩니다. 목록에 없는 값도 직접 입력할 수 있습니다. \
-                   고객사, 장비, 태그는 캘린더·Excel·문서에 등록된 값도 함께 표시됩니다 (이 목록에는 직접 추가한 선택지만 표시됩니다)." }
+        p.lead { "문서 작성 시 입력한 글자와 일치하는 선택지가 표시됩니다. 고객사·장비·태그는 등록된 값도 함께 표시됩니다." }
         @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
         @for (key, label) in ewm_plugin_authoring::CHOICE_FIELDS {
             @let list = map.get(*key).cloned().unwrap_or_default();
             details.fgroup.choice-admin id=(format!("choice-{key}")) {
-                summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } }
+                summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } span.chev aria-hidden="true" {} }
                 div.fgroup-body {
                     @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
                     div.choice-list {
@@ -845,16 +863,16 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
             form method="post" action="/settings/slack" {
                 input type="hidden" name="op" value="url";
                 label.field {
-                    span.label { "Slack Incoming Webhook 주소" }
+                    (label_info("Slack Incoming Webhook 주소", "Slack → 앱 'Incoming Webhooks' → 채널을 선택하여 생성한 웹후크 주소. 이 Mac mini에만 저장됩니다."))
                     input type="password" name="url" placeholder="https://hooks.slack.com/services/…" autocomplete="off" required;
-                    span.help { "Slack → 앱 'Incoming Webhooks' → 채널을 선택하여 생성한 웹후크 주소. 이 Mac mini에만 저장됩니다." }
+                    span.hint hidden { "Slack → 앱 'Incoming Webhooks' → 채널을 선택하여 생성한 웹후크 주소. 이 Mac mini에만 저장됩니다." }
                 }
                 div.actions { button.btn type="submit" { "주소 저장" } }
             }
             form method="post" action="/settings/slack" {
                 input type="hidden" name="op" value="schedule";
                 label.field {
-                    span.label { "보내는 시각" }
+                    (label_info("보내는 시각", "메시지 끝의 'EWM 할 일 열기' 링크. 비워 두면 링크를 포함하지 않습니다."))
                     input type="time" name="time" value=(s.time_str()) required;
                 }
                 label.field {
@@ -867,7 +885,7 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
                 label.field {
                     span.label { "메시지 속 링크 주소" }
                     input type="text" name="link" value=(s.link) placeholder="https://<기기 이름>.ts.net" autocomplete="off";
-                    span.help { "메시지 끝의 'EWM 할 일 열기' 링크. 비워 두면 링크를 포함하지 않습니다." }
+                    span.hint hidden { "메시지 끝의 'EWM 할 일 열기' 링크. 비워 두면 링크를 포함하지 않습니다." }
                 }
                 div.actions { button.btn.secondary type="submit" { "시각 저장" } }
             }

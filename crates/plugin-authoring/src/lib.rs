@@ -214,10 +214,10 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
         fields.push(
             FormField::new("folder", "폴더", FieldKind::Suggest(folders))
                 .value(get("folder"))
-                .help("목록에서 선택하거나 새 폴더 이름을 입력하십시오. 입력한 폴더가 없으면 새로 생성되며, 비워 두면 최상위에 저장됩니다.")
-                .placeholder("예: Linux/RHEL"),
+                .help("목록에 없는 폴더는 새로 생성됩니다.")
+                .placeholder("예: Linux/RHEL (비워 두면 최상위)"),
         );
-        fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름으로도 사용됩니다."));
+        fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().placeholder("파일 이름으로도 사용됩니다"));
     } else {
         fields.push(
             FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름은 유지되며 문서 내 제목만 변경됩니다."),
@@ -228,17 +228,17 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
             .value(get("category"))
             .placeholder("선택하거나 직접 입력하십시오"),
     );
-    fields.push(group("속성", false).help("작성일과 수정일은 저장 시 자동으로 입력됩니다. 선택지는 설정 → '선택지 관리'에서 추가하거나 삭제할 수 있습니다."));
+    fields.push(group("속성", false).help("작성일과 수정일은 저장 시 자동으로 입력됩니다. 선택지는 설정의 '선택지 관리'에서 변경합니다."));
     for (k, label) in properties(src) {
         let name = format!("prop_{k}");
         let mut f = FormField::new(&name, &label, field_kind(&opts, &k)).value(get(&name));
         if k == "os" {
-            f = f.placeholder("예: 'rhel'을 입력하면 RHEL 버전 목록이 표시됩니다");
+            f = f.placeholder("예: rhel");
         }
         fields.push(f);
     }
     fields.push(
-        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분하여 여러 개 입력합니다. 예: linux, rhel, patch"),
+        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분 (예: linux, rhel)"),
     );
     fields
 }
@@ -864,7 +864,7 @@ impl DocEdit {
                 continue;
             }
             let h = section_heading(t);
-            fields.push(group(&format!("{h} (문서에 없는 섹션)"), false).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
+            fields.push(group(&format!("{h} · 추가"), false).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
             fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
             fields.push(section_field(&format!("a_{added}"), Some(t), pick(&format!("a_{added}"), String::new())));
             added += 1;
@@ -882,7 +882,6 @@ impl DocEdit {
                     submit: "바로 저장".into(),
                     cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
                 }),
-                Block::Text("수정하지 않은 섹션은 원문 그대로 유지됩니다. 저장 시 수정 전 내용은 Mac mini에 백업됩니다.".into()),
                 Block::Actions(vec![("문서 전체를 한 번에 수정".into(), edit_url(uid, true))]),
             ]).collect(),
         })

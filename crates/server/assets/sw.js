@@ -1,5 +1,5 @@
 // 서비스 워커: 화면 틀(CSS, JS, 아이콘)만 저장해 두고, 데이터는 항상 서버에서 받는다.
-const CACHE = "ewm-v9";
+const CACHE = "ewm-v10";
 const SHELL = ["/static/app.css", "/static/app.js", "/icons/icon-192.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

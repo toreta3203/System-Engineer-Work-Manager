@@ -88,9 +88,44 @@
       setTimeout(function () {
         f.querySelectorAll('button[type="submit"]').forEach(function (x) { x.disabled = true; });
         b.textContent = busy;
+        b.classList.add("is-busy");
+        if (!document.querySelector(".progress")) {
+          var bar = document.createElement("div");
+          bar.className = "progress";
+          bar.setAttribute("role", "progressbar");
+          bar.setAttribute("aria-label", busy);
+          document.body.appendChild(bar);
+        }
       }, 0);
     });
   });
+
+  // 뒤로 가기로 돌아왔을 때 버튼이 꺼진 채 남지 않게
+  window.addEventListener("pageshow", function (ev) {
+    if (!ev.persisted) return;
+    document.querySelectorAll(".progress").forEach(function (x) { x.remove(); });
+    document.querySelectorAll("button.is-busy, form.form button:disabled").forEach(function (x) { x.disabled = false; x.classList.remove("is-busy"); });
+  });
+
+  // --- ⓘ 설명: 누를 때만 펼친다
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("button.info");
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var hint = null;
+    var group = btn.closest("details.fgroup");
+    if (group && btn.parentElement.tagName === "SUMMARY") {
+      hint = group.querySelector(":scope > .fgroup-body > .hint");
+      group.open = true;
+    } else {
+      var host = btn.closest(".field") || btn.parentElement;
+      hint = host.querySelector(".hint");
+    }
+    if (!hint) return;
+    hint.hidden = !hint.hidden;
+    btn.setAttribute("aria-expanded", hint.hidden ? "false" : "true");
+  }, true);
 
   // --- 입력 칸 묶음(토글): 안에 내용이 있으면 '작성됨'
   document.querySelectorAll("details.fgroup").forEach(function (d) {
@@ -180,6 +215,10 @@
       md.insertBefore(d, h);
       var next = h.nextSibling;
       sum.appendChild(h);
+      var chev = document.createElement("span");
+      chev.className = "chev";
+      chev.setAttribute("aria-hidden", "true");
+      sum.appendChild(chev);
       while (next && !(next.nodeType === 1 && next.tagName === "H2")) {
         var n = next.nextSibling;
         body.appendChild(next);
