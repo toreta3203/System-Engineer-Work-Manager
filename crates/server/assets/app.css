@@ -145,7 +145,7 @@ ul.warnings { font-size: 13px; color: var(--warn); padding-left: 18px; }
 .field.check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
 .field.check input { width: auto; margin-top: 4px; flex: none; }
 .field.check .help { margin-top: 1px; }
-.field textarea.code { font-family: var(--mono); font-size: 14px; line-height: 1.5; tab-size: 4; }
+.field textarea.code { font-family: var(--font); font-size: 14px; line-height: 1.5; tab-size: 4; }
 .form-actions { margin: 6px 0 0; }
 button.btn.secondary, a.btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
 .notice { padding: 11px 14px; border-radius: 10px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--panel); }
@@ -457,7 +457,7 @@ html.aux-off .aux { display: none; }
 [data-layout="ide"] .searchbar input { height: 36px; padding: 0 12px; font-size: var(--fs-15); }
 [data-layout="ide"] .searchbar button { display: none; }
 [data-layout="ide"] .field textarea { height: auto; min-height: 84px; padding: 8px 10px; line-height: 1.55; }
-[data-layout="ide"] .field textarea.code { font-family: var(--mono); font-size: var(--fs-12); }
+[data-layout="ide"] .field textarea.code { font-family: var(--font); font-size: var(--fs-13); }
 [data-layout="ide"] .searchbar input:focus, [data-layout="ide"] .field input:focus, [data-layout="ide"] .field textarea:focus, [data-layout="ide"] .field select:focus, [data-layout="ide"] .inline-add input:focus, [data-layout="ide"] .quickadd input:focus { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent), var(--ring); }
 [data-layout="ide"] .field .label { font-size: var(--fs-12); font-weight: 500; color: var(--muted); margin-bottom: 4px; }
 [data-layout="ide"] .field { margin-bottom: 12px; }

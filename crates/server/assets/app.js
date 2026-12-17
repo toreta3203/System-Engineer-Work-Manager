@@ -131,7 +131,9 @@
   document.querySelectorAll("details.fgroup").forEach(function (d) {
     var mark = d.querySelector(":scope > summary .filled");
     if (!mark) return;
-    function update() {
+    function update(ev) {
+      // 한글 조합 중에는 화면을 건드리지 않는다 (조합이 끊겨 자모가 따로 들어가는 것을 막음)
+      if (ev && ev.isComposing) return;
       var any = Array.prototype.some.call(
         d.querySelectorAll(".fgroup-body input:not([type=hidden]):not([type=checkbox]), .fgroup-body textarea, .fgroup-body select"),
         function (el) { return el.value.trim() !== ""; });
@@ -139,6 +141,7 @@
     }
     d.addEventListener("input", update);
     d.addEventListener("change", update);
+    d.addEventListener("compositionend", function () { update(); });
   });
   // 주소의 #이름 이 접힌 묶음이면 펼친다
   if (location.hash.length > 1) {
