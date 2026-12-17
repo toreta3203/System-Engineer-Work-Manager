@@ -1051,6 +1051,7 @@ pub fn menu(app: &App) -> String {
         .map(|n| Item { title: n.title, subtitle: None, href: Some(n.path), badge: None })
         .collect();
     list.push(Item { title: "기술 문서 작성".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/doc-new".into()), badge: None });
+    list.push(Item { title: "작업 문서 작성".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/work-new".into()), badge: None });
     list.push(Item { title: "설정".into(), subtitle: None, href: Some("/settings".into()), badge: None });
     layout(app, "/menu", "메뉴", items(&list))
 }

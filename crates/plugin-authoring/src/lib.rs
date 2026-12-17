@@ -1417,12 +1417,20 @@ impl DashboardCardProvider for QuickWriteCard {
     fn card(&self, _q: &dyn Query) -> Result<Card, QueryError> {
         Ok(Card {
             title: "빠른 작성".into(),
-            content: CardContent::List(vec![Item {
-                title: "기술 문서 작성".into(),
-                subtitle: Some("Obsidian 보관함에 저장".into()),
-                href: Some("/a/doc-new".into()),
-                badge: None,
-            }]),
+            content: CardContent::List(vec![
+                Item {
+                    title: "기술 문서 작성".into(),
+                    subtitle: Some("Obsidian 보관함에 저장".into()),
+                    href: Some("/a/doc-new".into()),
+                    badge: None,
+                },
+                Item {
+                    title: "작업 문서 작성".into(),
+                    subtitle: Some("Obsidian 보관함(작업 기록)에 저장".into()),
+                    href: Some("/a/work-new".into()),
+                    badge: None,
+                },
+            ]),
             href: None,
             tone: None,
         })

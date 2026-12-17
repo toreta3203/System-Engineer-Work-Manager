@@ -472,6 +472,7 @@
     var ic = a.querySelector("svg");
     return { title: a.querySelector(".st").textContent.trim(), href: a.getAttribute("href"), icon: ic ? ic.outerHTML : "", group: "이동" };
   });
+  base.unshift({ title: "작업 문서 작성", href: "/a/work-new", icon: PLUS, group: "작업", hint: "" });
   base.unshift({ title: "기술 문서 작성", href: "/a/doc-new", icon: PLUS, group: "작업", hint: "" });
   var items = [], sel = 0, seq = 0, timer;
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
