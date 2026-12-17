@@ -378,6 +378,21 @@ fn block(b: &Block) -> Markup {
         Block::Form(f) => form(f),
         Block::Calendar(c) => calendar(c),
         Block::Checklist(c) => checklist(c),
+        Block::Grid(list) => html! {
+            div.item-grid {
+                @for it in list {
+                    @let inner = html! {
+                        span.gc-title { (it.title) }
+                        @if let Some(s) = &it.subtitle { span.gc-sub { (s) } }
+                        @if let Some(b) = &it.badge { span.gc-meta { (b) } }
+                    };
+                    @match &it.href {
+                        Some(h) => a.grid-card href=(h) data-filter-text=(it.title) { (inner) },
+                        None => div.grid-card { (inner) },
+                    }
+                }
+            }
+        },
     }
 }
 
@@ -531,7 +546,7 @@ fn render_blocks_with(blocks: &[Block], search: Option<&str>, list_at: Option<us
             }
             (b, _) => {
                 // 목록이 시작되기 전에 검색 칸이 아직 없으면 툴바를 만든다
-                let listy = list_at == Some(i) || matches!(b, Block::Items(_) | Block::Calendar(_) | Block::Checklist(_) | Block::Heading(_));
+                let listy = list_at == Some(i) || matches!(b, Block::Items(_) | Block::Grid(_) | Block::Calendar(_) | Block::Checklist(_) | Block::Heading(_));
                 flush(&mut run, &mut out, listy);
                 out.push(block(b));
             }
@@ -735,7 +750,7 @@ fn form(f: &Form) -> Markup {
                 @match head {
                     Some(g) => {
                         @let open = matches!(g.kind, FieldKind::Group(true));
-                        @let filled = fields.iter().any(|fd| fd.kind != FieldKind::Hidden && !fd.value.trim().is_empty());
+                        @let filled = fields.iter().any(|fd| fd.kind != FieldKind::Hidden && !fd.name.ends_with("_format") && !fd.value.trim().is_empty());
                         details.fgroup open[open] {
                             summary {
                                 span.fgroup-title { (g.label) }
@@ -895,7 +910,6 @@ pub fn dashboard(app: &App) -> String {
         };
         cards.push(c);
     }
-    cards.push(index_card(app));
     let body = html! {
         (search_form("", "", false))
         (dashboard_cards(&cards))
@@ -905,29 +919,6 @@ pub fn dashboard(app: &App) -> String {
 
 fn error_card(msg: &str) -> Card {
     Card { title: "오류".into(), content: CardContent::Text(msg.into()), href: None, tone: Some("critical".into()) }
-}
-
-fn index_card(app: &App) -> Card {
-    let st = app.indexer.status();
-    let now = unix_now();
-    let warn = !st.warnings.is_empty() || st.sources.iter().any(|s| !s.available);
-    let value = if st.last_run.is_none() {
-        "Waiting".to_string()
-    } else if warn {
-        "Check source".to_string()
-    } else {
-        "OK".to_string()
-    };
-    let label = match st.last_run {
-        Some(t) => format!("Indexed {}", relative_time_en(t, now)),
-        None => "Not indexed yet".to_string(),
-    };
-    Card {
-        title: if warn { format!("Indexing 상태 · 경고 {}건", st.warnings.len()) } else { "Indexing 상태".into() },
-        content: CardContent::Stat { value, label },
-        href: Some("/settings".into()),
-        tone: warn.then(|| "warning".into()),
-    }
 }
 
 pub fn search_page(app: &App, p: &SearchParams) -> String {

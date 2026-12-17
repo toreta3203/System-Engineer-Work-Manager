@@ -258,6 +258,8 @@ pub enum Block {
     Calendar(CalendarView),
     /// 체크 목록 (1.3)
     Checklist(Checklist),
+    /// 카드 격자 (1.4). 한 줄에 여러 개. 카드 = 제목(굵게) + subtitle + badge(둘째 줄).
+    Grid(Vec<Item>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

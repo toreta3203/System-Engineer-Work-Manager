@@ -142,7 +142,7 @@
       // 한글 조합 중에는 화면을 건드리지 않는다 (조합이 끊겨 자모가 따로 들어가는 것을 막음)
       if (ev && ev.isComposing) return;
       var any = Array.prototype.some.call(
-        d.querySelectorAll(".fgroup-body input:not([type=hidden]):not([type=checkbox]), .fgroup-body textarea, .fgroup-body select"),
+        d.querySelectorAll(".fgroup-body input:not([type=hidden]):not([type=checkbox]), .fgroup-body textarea, .fgroup-body select:not([name$=\"_format\"])"),
         function (el) { return el.value.trim() !== ""; });
       mark.hidden = !any;
     }
@@ -697,7 +697,7 @@
   var CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
   function cho(s) { var o = ""; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); o += c >= 0xac00 && c <= 0xd7a3 ? CHO[Math.floor((c - 0xac00) / 588)] : s[i]; } return o; }
   var main = document.querySelector("main");
-  var rows = Array.prototype.slice.call(main.querySelectorAll("ul.items > li, ul.hits > li, table tbody tr, .checklist li, .cal-ev"));
+  var rows = Array.prototype.slice.call(main.querySelectorAll("ul.items > li, ul.hits > li, table tbody tr, .checklist li, .cal-ev, .item-grid > .grid-card"));
   var none = document.createElement("p");
   none.className = "tsearch-none"; none.hidden = true; none.textContent = "검색어와 일치하는 항목이 없습니다.";
   box.closest(".ftoolbar").insertAdjacentElement("afterend", none);

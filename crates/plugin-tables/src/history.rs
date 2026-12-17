@@ -162,15 +162,15 @@ impl PageProvider for HistoryPage {
                 blocks.push(Block::Heading("고객사".into()));
                 blocks.push(Block::Chips(chips));
                 blocks.push(Block::Heading(format!("고객사 {}곳", list.len())));
-                blocks.push(Block::Items(
+                blocks.push(Block::Grid(
                     list.iter()
                         .map(|c| {
                             let n = shown(c);
                             Item {
                                 title: n.clone(),
-                                subtitle: Some(format!("작업 문서 {}건 · 전체 {}건 · 마지막 {}", c.work, c.count, short_date(&c.last))),
+                                subtitle: Some(format!("작업 문서 {}건 · 전체 {}건", c.work, c.count)),
                                 href: Some(href(&n, "", "", "")),
-                                badge: None,
+                                badge: Some(format!("마지막 {}", short_date(&c.last))),
                             }
                         })
                         .collect(),

@@ -901,3 +901,14 @@ details.fgroup.no-anim, details.fgroup.no-anim::details-content { transition: no
 /* 작업 진행 내용: [현재 시간] 버튼 */
 .time-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px; font-size: 13px; color: var(--muted); border: 1px solid var(--line) !important; border-radius: 8px; }
 .time-btn:hover, .time-btn:focus-visible { color: var(--text); }
+/* 카드 격자 (작업 이력 고객사 목록 등): 넓으면 한 줄에 여럿, 줄마다 높이 같게 */
+.item-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.grid-card { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); text-decoration: none; transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease); }
+a.grid-card:hover { border-color: var(--accent); }
+a.grid-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid-card[hidden] { display: none; }
+.gc-title { font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-sub, .gc-meta { font-size: 12.5px; color: var(--muted); }
+@media (max-width: 760px) { .item-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } }
+/* 폰(2열): 요약 카드 수가 홀수면 마지막 카드를 한 줄 전체로 (빈칸 없이) */
+@media (max-width: 760px) { .statrow > .card:last-child:nth-child(odd) { grid-column: 1 / -1; } }
