@@ -5,36 +5,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EWM 업무 관리</title>
 <style>
-  :root { color-scheme: dark; --bg: #1e1e1e; --panel: #252526; --line: #333336; --text: #d4d4d4; --muted: #9d9d9d; --accent: #f47c7c; --ok: #4ec9a0; --mono: "Cascadia Mono", Consolas, "D2Coding", monospace; }
+  /* 업무 관리 화면(graphite 테마)과 같은 색·모양 */
+  :root { color-scheme: light dark; --bg: #f5f5f7; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b72; --line: #dcdce0; --accent: #2d63d8; --accent-soft: #e5edfc; --on-accent: #ffffff; --bad: #b91c1c; --bad-bg: #fef2f2; --ok: #17804f;
+    --font: "Pretendard Variable", "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", -apple-system, sans-serif;
+    --mono: "Cascadia Mono", Consolas, "D2Coding", monospace;
+    --hair: color-mix(in srgb, var(--text) 11%, transparent); --fill-1: color-mix(in srgb, var(--text) 5%, transparent); --fill-2: color-mix(in srgb, var(--text) 8%, transparent);
+    --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent);
+    --shadow: 0 0 0 1px var(--hair), 0 1px 2px rgba(15, 18, 30, .05), 0 8px 24px rgba(15, 18, 30, .06); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1c1f; --panel: #242529; --text: #ececef; --muted: #9d9ea6; --line: #34353a; --accent: #7aa2f7; --accent-soft: #26304a; --on-accent: #0f1320; --bad: #f87171; --bad-bg: #450a0a; --ok: #8fd3b6;
+      --shadow: 0 0 0 1px rgba(255,255,255,.05), 0 1px 2px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.22); }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 14px/1.6 "Malgun Gothic", "Segoe UI", -apple-system, sans-serif; }
-  .box { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px 26px; }
-  .mark { width: 30px; height: 30px; border-radius: 6px; background: var(--accent); color: #1e1e1e; font-weight: 700; display: grid; place-items: center; margin-bottom: 14px; }
-  h1 { font-size: 17px; margin: 0 0 6px; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 400 13px/1.55 var(--font); -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
+  .box { width: min(460px, 92vw); background: var(--panel); border-radius: 14px; padding: 28px 28px 24px; box-shadow: var(--shadow); }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+  .brand svg { width: 28px; height: 28px; border-radius: 7px; box-shadow: 0 0 0 1px var(--hair); flex: none; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; display: flex; align-items: center; }
   p { margin: 0 0 14px; color: var(--muted); }
-  label { display: block; font-weight: 600; margin: 14px 0 6px; }
-  .prompt { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--bg); }
-  .prompt:focus-within { border-color: var(--accent); }
-  .prompt span { color: var(--accent); font: 700 14px var(--mono); }
-  .prompt input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 14px var(--mono); }
+  label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin: 16px 0 4px; }
+  input { width: 100%; height: 34px; padding: 0 10px; font: 400 13px var(--mono); color: var(--text); background: var(--fill-1); border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hair); outline: none; transition: box-shadow 160ms ease, background-color 160ms ease; }
+  input:focus { background: var(--panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent), var(--ring); }
   .row { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
-  button { font: inherit; font-weight: 600; border-radius: 5px; padding: 8px 15px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #1e1e1e; }
+  button { font: 600 13px var(--font); height: 32px; padding: 0 14px; border-radius: 8px; cursor: pointer; border: 0; background: var(--fill-2); color: var(--text); transition: background-color 160ms ease, filter 160ms ease; }
+  button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+  button.primary { background: var(--accent); color: var(--on-accent); }
+  button.primary:hover { filter: brightness(1.06); background: var(--accent); }
+  button:focus-visible { outline: none; box-shadow: var(--ring); }
   button:disabled { opacity: .6; cursor: progress; }
-  ul { margin: 0 0 4px; padding-left: 20px; }
+  ul { margin: 0 0 4px; padding-left: 18px; color: var(--text); }
   li { margin: 3px 0; }
-  .err { color: var(--accent); font: 12.5px var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 10px 0 0; word-break: break-all; }
-  .addr { font-family: var(--mono); color: var(--ok); }
-  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); border-right-color: transparent; display: inline-block; vertical-align: -3px; margin-right: 8px; animation: s .8s linear infinite; }
+  .err { color: var(--bad); font: 12px var(--mono); background: var(--bad-bg); border-radius: 8px; padding: 8px 10px; margin: 10px 0 0; word-break: break-all; }
+  .addr { font: 12.5px var(--mono); color: var(--muted); background: var(--fill-1); border-radius: 6px; padding: 4px 8px; display: inline-block; margin: 4px 0 12px; word-break: break-all; }
+  .addr:empty { display: none; }
+  .spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); display: inline-block; margin-right: 10px; flex: none; animation: s .8s linear infinite; }
   @keyframes s { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
   [hidden] { display: none !important; }
-  .hint { font-size: 12.5px; color: var(--muted); margin-top: 14px; }
+  .hint { font-size: 12px; color: var(--muted); margin: 16px 0 0; }
 </style>
 </head>
 <body>
 <main class="box">
-  <div class="mark">업</div>
+  <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" fill="#172554"/><path d="M10 20.5 19.5 25 10 29.5" fill="none" stroke="#fff" stroke-width="3.2"/><path d="M20.5 34.3h11.5" stroke="#fff" stroke-width="2.4"/><circle cx="37" cy="37.5" r="8" fill="none" stroke="#60a5fa" stroke-width="3"/><path d="M42.8 43.3 51 51.5" stroke="#60a5fa" stroke-width="3.4"/></svg>업무 관리</div>
 
   <section id="loading">
     <h1><span class="spin"></span>서버에 연결하고 있습니다</h1>
@@ -46,7 +59,7 @@
     <p>Mac mini에서 실행 중인 업무 관리 서버의 주소를 입력하십시오.</p>
     <form id="setup-form">
       <label for="server">주소</label>
-      <div class="prompt"><span>&gt;</span><input id="server" autocomplete="off" spellcheck="false" required></div>
+      <input id="server" autocomplete="off" spellcheck="false" placeholder="https://<기기 이름>.ts.net/" required>
       <div class="err" id="setup-err" hidden></div>
       <div class="row">
         <button class="primary" type="submit" id="connect">연결</button>
