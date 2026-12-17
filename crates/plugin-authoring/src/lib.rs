@@ -33,13 +33,29 @@ pub const SECTIONS: &[(&str, &str, bool, u32)] = &[
 
 /// 작업 문서(체크리스트형) 본문 섹션 (이름, 안내, 고정 폭 글꼴 여부, 줄 수). 앞의 세 섹션은 줄마다 체크 항목이 된다.
 pub const WORK_SECTIONS: &[(&str, &str, bool, u32)] = &[
-    ("작업 전", "작업 전에 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 6),
-    ("작업 중", "작업 단계를 순서대로 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 8),
-    ("작업 후", "작업 후 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 5),
+    ("사전 작업", "작업 시작 전에 준비하고 확인할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 6),
+    ("작업 내용", "작업 단계를 순서대로 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 8),
+    ("확인 및 점검", "작업 후 확인하고 점검할 항목을 한 줄에 하나씩 입력합니다. 저장하면 체크 항목으로 바뀝니다.", false, 5),
     ("특이 사항", "작업 중 확인한 값, 발생한 문제와 조치, 메모를 기재합니다.", false, 5),
 ];
 /// 줄마다 체크 항목으로 바꾸는 작업 문서 섹션 수 (WORK_SECTIONS 앞에서부터)
 const WORK_CHECKLISTS: usize = 3;
+/// 예전 이름 (이 이름으로 된 기존 문서도 같은 섹션으로 읽는다)
+const WORK_OLD_NAMES: [&str; WORK_CHECKLISTS] = ["작업 전", "작업 중", "작업 후"];
+
+/// 제목(번호 뗀 것)이 이 이름이거나 "이름 …" 꼴인가
+fn heading_is(b: &str, name: &str) -> bool {
+    b == name || b.starts_with(&format!("{name} "))
+}
+
+/// 작업 문서 섹션 제목 → 양식의 몇 번째 섹션인지 (예전 이름 포함)
+fn work_section_index(h: &str) -> Option<usize> {
+    let b = bare_heading(h);
+    WORK_SECTIONS
+        .iter()
+        .position(|(n, ..)| heading_is(b, n))
+        .or_else(|| WORK_OLD_NAMES.iter().position(|n| heading_is(b, n)))
+}
 
 /// 작업 문서 상태
 pub const WORK_STATUSES: &[&str] = &["계획", "진행 중", "완료", "취소"];
@@ -183,8 +199,7 @@ fn tpl_heading(work: bool, i: usize) -> String {
 
 /// 섹션 제목이 작업 문서의 체크리스트 섹션인가 ("작업 중 — test-db02" 처럼 뒤에 덧붙인 것도 포함)
 fn is_checklist_heading(h: &str) -> bool {
-    let b = bare_heading(h);
-    WORK_SECTIONS[..WORK_CHECKLISTS].iter().any(|(n, ..)| b == *n || b.starts_with(&format!("{n} ")))
+    work_section_index(h).is_some_and(|i| i < WORK_CHECKLISTS)
 }
 
 /// 체크리스트 칸: 빈 줄이 아닌 줄을 `- [ ] 내용` 으로 바꾼다. 이미 체크 항목인 줄과 들여 쓴 줄은 그대로 둔다.
@@ -541,7 +556,7 @@ pub fn build_new_doc(title: &str, category: &str, props: &[(String, String)], ta
     md
 }
 
-/// 새 작업 문서: 머리말 + `# 작업명` + 작업 전/중/후 체크리스트 + 특이 사항.
+/// 새 작업 문서: 머리말 + `# 작업명` + 사전 작업·작업 내용·확인 및 점검 체크리스트 + 특이 사항.
 pub fn build_new_work_doc(title: &str, props: &[(String, String)], tags: &str, date: &str, sections: &[String]) -> String {
     let mut updates = vec![("title".to_string(), title.to_string())];
     updates.extend(props.iter().cloned());
@@ -1172,8 +1187,11 @@ impl DocEdit {
             fields.extend(meta_fields(ctx, &src, &get, None));
         }
         let find = |h: &str| {
+            if work {
+                return work_section_index(h).map(|i| &tpl[i]);
+            }
             let b = bare_heading(h);
-            tpl.iter().find(|(name, ..)| b == *name || (work && b.starts_with(&format!("{name} "))))
+            tpl.iter().find(|(name, ..)| b == *name)
         };
         for (i, (h, _, content)) in parts.sections.iter().enumerate() {
             fields.push(group(h, i == 0 || (work && is_checklist_heading(h))));
@@ -1595,7 +1613,12 @@ mod tests {
         let got = to_checklist("백업 확인\n- 승인 메일\n\n1. 서비스 중지\n- [x] 이미 완료\n  들여 쓴 메모");
         assert_eq!(got, "- [ ] 백업 확인\n- [ ] 승인 메일\n- [ ] 서비스 중지\n- [x] 이미 완료\n  들여 쓴 메모");
         assert_eq!(to_checklist(""), "");
-        assert!(is_checklist_heading("작업 중 — test-db02"));
+        assert!(is_checklist_heading("작업 내용 — test-db02"));
+        assert!(is_checklist_heading("확인 및 점검"));
+        // 예전 이름으로 된 문서도 체크리스트 섹션으로 읽는다
+        assert!(is_checklist_heading("작업 중 — test-db02") && is_checklist_heading("작업 전") && is_checklist_heading("작업 후"));
+        assert_eq!(work_section_index("작업 전"), Some(0));
+        assert_eq!(work_section_index("사전 작업"), Some(0));
         assert!(!is_checklist_heading("특이 사항"));
     }
 
@@ -1604,9 +1627,9 @@ mod tests {
         let props = vec![("customer".to_string(), "KCB".to_string()), ("work_date".into(), "2026-12-22".into()), ("status".into(), "계획".into())];
         let md = build_new_work_doc("OS 업그레이드", &props, "정기점검", "2026-12-18", &["백업\n승인".into(), "업그레이드".into(), String::new(), "메모".into()]);
         assert!(md.starts_with("---\ntitle: \"OS 업그레이드\"\ncustomer: \"KCB\"\nwork_date: 2026-12-22\nstatus: \"계획\"\n"));
-        assert!(md.contains("## 작업 전\n\n- [ ] 백업\n- [ ] 승인\n"));
-        assert!(md.contains("## 작업 중\n\n- [ ] 업그레이드\n"));
-        assert!(md.contains("## 작업 후\n\n\n## 특이 사항\n\n메모\n"));
+        assert!(md.contains("## 사전 작업\n\n- [ ] 백업\n- [ ] 승인\n"));
+        assert!(md.contains("## 작업 내용\n\n- [ ] 업그레이드\n"));
+        assert!(md.contains("## 확인 및 점검\n\n\n## 특이 사항\n\n메모\n"));
         assert_eq!(work_file_name("2026-12-22", "KCB", "OS/업그레이드"), "2026-12-22_KCB_OS-업그레이드");
         assert_eq!(work_file_name("", "", "점검"), "점검");
     }
@@ -1637,5 +1660,35 @@ mod tests {
         work_checklists(&orig, &mut input);
         assert_eq!(input.sections[0], "- [ ] a\n- [ ] 새 항목");
         assert_eq!(input.sections[1], "- [ ] 메모 줄");
+    }
+
+    #[test]
+    fn old_section_names_still_work() {
+        // 예전 이름(작업 전/중/후)으로 된 기존 문서: 고친 체크리스트 섹션은 체크 항목으로, 특이 사항은 그대로
+        let orig = "# T
+
+## 작업 전
+
+- [ ] a
+
+## 작업 후
+
+
+## 특이 사항
+
+메모
+";
+        let parts = split_doc(orig);
+        let mut input = EditInput { meta: vec![], pre: parts.pre.clone(), sections: parts.sections.iter().map(|(_, _, c)| c.clone()).collect(), added: vec![] };
+        input.sections[0] = "- [ ] a
+b".into();
+        input.sections[1] = "c".into();
+        input.sections[2] = "메모
+둘째".into();
+        work_checklists(orig, &mut input);
+        assert_eq!(input.sections[0], "- [ ] a\n- [ ] b");
+        assert_eq!(input.sections[1], "- [ ] c");
+        assert_eq!(input.sections[2], "메모\n둘째");
+        assert_eq!(set_task(orig, 0, true).map(|t| t.contains("- [x] a")), Some(true));
     }
 }

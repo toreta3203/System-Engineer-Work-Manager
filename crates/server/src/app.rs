@@ -652,7 +652,7 @@ mod tests {
         let (app, dir) = test_app();
         let (s, b) = get(&app, "/a/work-new").await;
         assert_eq!(s, StatusCode::OK);
-        assert!(b.contains("name=\"prop_status\"") && b.contains("작업 전") && b.contains("특이 사항"));
+        assert!(b.contains("name=\"prop_status\"") && b.contains("사전 작업") && b.contains("특이 사항"));
         let form = [
             ("title", "OS 업그레이드"),
             ("prop_customer", "가나다전자"),
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER, "저장 후 문서로 이동");
         let path = dir.path().join("vault/작업 기록/2026-12-22_가나다전자_OS 업그레이드.md");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("work_date: 2026-12-22\n") && text.contains("## 작업 전\n\n- [ ] 백업 확인\n- [ ] 승인 메일\n"));
+        assert!(text.contains("work_date: 2026-12-22\n") && text.contains("## 사전 작업\n\n- [ ] 백업 확인\n- [ ] 승인 메일\n"));
 
         // 작업 문서 목록에만 보이고 기술 문서 목록에는 없음
         let (_, b) = get(&app, "/p/workdocs").await;
