@@ -918,7 +918,7 @@ fn review_form(svc: &Service, src: &str) -> Result<PageView, QueryError> {
         fields: vec![
             hidden("src", src),
             FormField::new("folder", "옮길 폴더", FieldKind::Suggest(svc.destination_folders(&rules)))
-                .placeholder("예시: 02_기술문서/Linux")
+                .placeholder("옮길 폴더를 선택하거나 입력하십시오")
                 .help("목록에서 선택하거나 분류 폴더 아래 경로를 입력하십시오. 없는 하위 폴더는 만들어집니다. 같은 이름이 있으면 _1 을 붙여 둘 다 보존합니다."),
             FormField::new(
                 "op",

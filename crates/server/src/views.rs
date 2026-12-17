@@ -844,7 +844,7 @@ fn highlight(s: &str) -> Markup {
 fn search_form(q: &str, kind: &str, autofocus: bool) -> Markup {
     html! {
         form.searchbar action="/search" method="get" role="search" {
-            input #q type="search" name="q" value=(q) placeholder="명령어, 문서, 태그를 입력하십시오 (예시: grub2, tag:rhel)"
+            input #q type="search" name="q" value=(q) placeholder="명령어, 문서, 태그를 입력하십시오"
                 autocomplete="off" autocapitalize="off" spellcheck="false" autofocus[autofocus];
             @if !kind.is_empty() { input type="hidden" name="kind" value=(kind); }
             button type="submit" { "검색" }

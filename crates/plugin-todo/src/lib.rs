@@ -754,7 +754,7 @@ fn add_form(q: &dyn Query, values: &Params, back: &str) -> Form {
                 .value(v("customer"))
                 .placeholder("선택 또는 직접 입력"),
             FormField::new("due", "마감일", FieldKind::Date).value(v("due")),
-            FormField::new("text", "할 일", FieldKind::Text).value(v("text")).required().placeholder("예시: KCB 정기점검 보고서 보내기"),
+            FormField::new("text", "할 일", FieldKind::Text).value(v("text")).required().placeholder("할 일을 입력하십시오"),
             FormField::new("back", "", FieldKind::Hidden).value(back),
         ],
         submit: "추가".into(),

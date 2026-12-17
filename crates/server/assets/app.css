@@ -812,12 +812,12 @@ main > p.muted { font-size: 12.5px; }
   [data-layout="ide"] .field textarea.code { line-height: 1.45; }
 }
 
-/* 입력 칸 안내 글(placeholder): 모든 칸을 '4. 확인 방법' 칸의 안내 글과 같은 글꼴·크기로 한 규칙에서 통일.
-   (안내 글 크기는 입력 글자 크기와 별개라서, 입력 16px — 폰 확대 방지 — 와 충돌하지 않는다.) */
+/* 입력 칸 안내 글(placeholder): 모든 칸을 사이드바 '검색 또는 이동' 글자와 같은 본문 글꼴·크기·색으로 한 규칙에서 통일.
+   (안내 글 크기는 입력 글자 크기와 별개라서, 폰 입력 16px — 확대 방지 — 와 충돌하지 않는다.) */
 input::placeholder, textarea::placeholder,
 [data-layout="ide"] .field textarea.code::placeholder {
-  font-family: var(--mono); font-weight: 400; font-style: normal; font-size: var(--fs-12, 12px);
-  letter-spacing: normal; color: var(--muted); opacity: .8;
+  font-family: var(--font); font-weight: 400; font-style: normal; font-size: var(--fs-13, 13px);
+  letter-spacing: normal; color: var(--muted); opacity: 1;
 }
 input { text-overflow: ellipsis; }
 
