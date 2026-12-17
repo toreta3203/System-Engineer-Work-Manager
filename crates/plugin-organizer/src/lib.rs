@@ -111,8 +111,22 @@ const TABS: &[(&str, &str)] = &[
     ("settings", "설정"),
 ];
 
-fn nav(current: &str) -> Block {
-    Block::Chips(TABS.iter().map(|(k, l)| (l.to_string(), tab_href(k), *k == current)).collect())
+/// 탭 줄. 처리할 항목이 있는 탭(승인 대기·검토함)은 이름 옆에 개수를 붙인다 (0이면 숨김).
+fn nav(svc: &Service, current: &str) -> Block {
+    let (moves, review, _) = svc.latest_plan().map(|p| p.plan.count()).unwrap_or_default();
+    Block::Chips(
+        TABS.iter()
+            .map(|(k, l)| {
+                let n = match *k {
+                    "approve" => moves,
+                    "review" => review,
+                    _ => 0,
+                };
+                let label = if n > 0 { format!("{l} {n}") } else { l.to_string() };
+                (label, tab_href(k), *k == current)
+            })
+            .collect(),
+    )
 }
 
 fn hidden(name: &str, value: impl Into<String>) -> FormField {
@@ -229,7 +243,7 @@ impl PageProvider for OrgPage {
             });
         };
         let tab = params.get("tab").map(String::as_str).unwrap_or("status");
-        let mut blocks = vec![nav(tab)];
+        let mut blocks = vec![nav(svc, tab)];
         if let Some(m) = params.get("msg").filter(|m| !m.is_empty()) {
             blocks.push(notice("ok", m.clone()));
         }
