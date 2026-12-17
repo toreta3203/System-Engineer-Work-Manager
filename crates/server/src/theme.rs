@@ -30,20 +30,36 @@ pub struct Theme {
     pub desc: &'static str,
     pub light: Palette,
     pub dark: Palette,
-    /// 화면 배치: "basic" 또는 "ide" (아이콘 줄·탭 바·보조 패널·상태 표시줄)
-    pub layout: &'static str,
     /// 보조 강조색 (경로·코드 이름 등) 밝게 / 어둡게
     pub accent2: (&'static str, &'static str),
 }
 
-pub const DEFAULT_THEME: &str = "navy";
+pub const DEFAULT_THEME: &str = "graphite";
 pub const MODES: &[(&str, &str)] = &[("system", "기기 설정 따름"), ("light", "밝게"), ("dark", "어둡게")];
 
 pub const THEMES: &[Theme] = &[
     Theme {
+        id: "graphite",
+        name: "그래파이트",
+        desc: "기본 색상입니다. 차분한 회색 바탕에 푸른 포인트 하나만 씁니다.",
+        light: Palette {
+            bg: "#f5f5f7", panel: "#ffffff", text: "#1d1d1f", muted: "#6b6b72", line: "#dcdce0",
+            accent: "#2d63d8", accent_soft: "#e5edfc", on_accent: "#ffffff",
+            nav: "#ececef", nav_text: "#3a3a40", nav_brand: "#1d1d1f", nav_hover: "rgba(0,0,0,.05)",
+            nav_on_bg: "rgba(0,0,0,.07)", nav_on_text: "#1d1d1f", nav_edge: "#d9d9de", code_bg: "#1c1c1f",
+        },
+        dark: Palette {
+            bg: "#1b1c1f", panel: "#242529", text: "#ececef", muted: "#9d9ea6", line: "#34353a",
+            accent: "#7aa2f7", accent_soft: "#26304a", on_accent: "#0f1320",
+            nav: "#202125", nav_text: "#d4d5da", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
+            nav_on_bg: "rgba(255,255,255,.09)", nav_on_text: "#ffffff", nav_edge: "#2c2d31", code_bg: "#151619",
+        },
+        accent2: ("#17804f", "#8fd3b6"),
+    },
+    Theme {
         id: "navy",
         name: "네이비 · 코발트",
-        desc: "현재 사용 중인 기본 색상입니다.",
+        desc: "남색 사이드바에 코발트 포인트입니다.",
         light: Palette {
             bg: "#f6f7f9", panel: "#ffffff", text: "#0f172a", muted: "#5b6b80", line: "#e2e8f0",
             accent: "#1d4ed8", accent_soft: "#dbeafe", on_accent: "#ffffff",
@@ -56,7 +72,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#020617", nav_text: "#cbd5e1", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.07)",
             nav_on_bg: "rgba(96,165,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#020617",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
+        accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "slate",
@@ -74,7 +90,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#060c0e", nav_text: "#c5d0d5", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(45,212,191,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c0e",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
+        accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "sand",
@@ -92,7 +108,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#0c0908", nav_text: "#d8cfc6", nav_brand: "#fff8f0", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(232,160,116,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#0c0908",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
+        accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "forest",
@@ -110,7 +126,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#060c09", nav_text: "#c4d4ca", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(116,198,157,.16)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#060c09",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
+        accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "indigo",
@@ -128,7 +144,7 @@ pub const THEMES: &[Theme] = &[
             nav: "#08071a", nav_text: "#cbc8ea", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(167,139,250,.18)", nav_on_text: "#ffffff", nav_edge: "transparent", code_bg: "#08071a",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
+        accent2: ("#15803d", "#4ade80"),
     },
     Theme {
         id: "mono",
@@ -146,33 +162,17 @@ pub const THEMES: &[Theme] = &[
             nav: "#141416", nav_text: "#c4c4c4", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
             nav_on_bg: "rgba(126,166,255,.16)", nav_on_text: "#ffffff", nav_edge: "#2a2a2d", code_bg: "#0b0b0c",
         },
-        layout: "basic", accent2: ("#15803d", "#4ade80"),
-    },
-    Theme {
-        id: "ide",
-        name: "IDE 다크",
-        desc: "개발 도구 같은 차콜 화면. 아이콘 줄·탭·상태 표시줄이 함께 바뀝니다.",
-        light: Palette {
-            bg: "#f3f3f3", panel: "#ffffff", text: "#1f1f1f", muted: "#5c5c5c", line: "#e0e0e0",
-            accent: "#c4314b", accent_soft: "#fbe7ea", on_accent: "#ffffff",
-            nav: "#ebebeb", nav_text: "#3b3b3b", nav_brand: "#111111", nav_hover: "rgba(0,0,0,.05)",
-            nav_on_bg: "#ffffff", nav_on_text: "#111111", nav_edge: "#dcdcdc", code_bg: "#1e1e1e",
-        },
-        dark: Palette {
-            bg: "#1e1e1e", panel: "#252526", text: "#d4d4d4", muted: "#9d9d9d", line: "#333336",
-            accent: "#f47c7c", accent_soft: "#3a2326", on_accent: "#1e1e1e",
-            nav: "#181818", nav_text: "#c8c8c8", nav_brand: "#ffffff", nav_hover: "rgba(255,255,255,.06)",
-            nav_on_bg: "rgba(255,255,255,.08)", nav_on_text: "#ffffff", nav_edge: "#2b2b2b", code_bg: "#161616",
-        },
-        layout: "ide", accent2: ("#147a56", "#4ec9a0"),
+        accent2: ("#15803d", "#4ade80"),
     },
 ];
 
 /// 어두운 화면 공통 값 (알림·경고·형광펜 등)
 const DARK_COMMON: &str = "color-scheme: dark; --warn: #fbbf24; --warn-soft: #422006; --bad: #f87171; --mark: #854d0e; --mark-text: #fff; \
---ok-bg: #052e16; --ok-line: #166534; --ok-fg: #86efac; --bad-bg: #450a0a; --bad-line: #7f1d1d; --shadow: none;";
+--ok-bg: #052e16; --ok-line: #166534; --ok-fg: #86efac; --bad-bg: #450a0a; --bad-line: #7f1d1d; --shadow: 0 0 0 1px rgba(255,255,255,.04), 0 1px 2px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.22); --scrim: rgba(0,0,0,.5);";
 
 pub fn find(id: &str) -> Option<&'static Theme> {
+    // 이전 'IDE 다크' 는 그래파이트로 바뀌었다
+    let id = if id == "ide" { "graphite" } else { id };
     THEMES.iter().find(|t| t.id == id)
 }
 
@@ -228,7 +228,7 @@ impl ThemeStore {
         let val = |k: &str| {
             text.lines().find_map(|l| l.split_once('=').filter(|(a, _)| a.trim() == k).map(|(_, v)| v.trim().to_string()))
         };
-        let theme = val("theme").filter(|t| find(t).is_some()).unwrap_or_else(|| DEFAULT_THEME.to_string());
+        let theme = val("theme").and_then(|t| find(&t)).map(|t| t.id).unwrap_or(DEFAULT_THEME).to_string();
         let mode = val("mode").filter(|m| MODES.iter().any(|(id, _)| id == m)).unwrap_or_else(|| "system".to_string());
         Choice { theme, mode }
     }
@@ -316,7 +316,7 @@ mod tests {
     fn store_round_trip_and_rejects_unknown() {
         let dir = std::env::temp_dir().join(format!("ewm-theme-{}", std::process::id()));
         let st = ThemeStore::new(&dir);
-        assert_eq!(st.get(), Choice { theme: "navy".into(), mode: "system".into() });
+        assert_eq!(st.get(), Choice { theme: "graphite".into(), mode: "system".into() });
         st.set("forest", "dark").unwrap();
         assert_eq!(st.get(), Choice { theme: "forest".into(), mode: "dark".into() });
         assert!(st.set("neon", "dark").is_err());

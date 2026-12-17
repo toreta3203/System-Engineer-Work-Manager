@@ -9,17 +9,18 @@ use maud::{html, Markup, PreEscaped, DOCTYPE};
 use crate::app::{App, SearchParams};
 use crate::markdown;
 
-const ICON_HOME: &str = "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z";
-const ICON_SEARCH: &str = "M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.8 4.8-1.4 1.4-4.8-4.8A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z";
-const ICON_DOC: &str = "M6 2h8l6 6v14H6zm7 1.5V9h5.5M9 13h8M9 17h8";
-const ICON_SERVER: &str = "M4 4h16v6H4zm0 10h16v6H4zM7 7h.01M7 17h.01";
-const ICON_CAL: &str = "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5";
-const ICON_ALERT: &str = "M12 3 2 20h20zM12 10v5M12 18h.01";
-const ICON_TODO: &str = "M4 4h16v16H4zM8 12l3 3 5-6";
-const ICON_FOLDER: &str = "M3 6h6l2 2h10v11H3zM3 10h18";
-const ICON_PANEL: &str = "M3 4h18v16H3zM15 4v16";
-const ICON_MORE: &str = "M4 6h16M4 12h16M4 18h16";
-const ICON_GEAR: &str = "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.4 5.5-1.9-.3a6.6 6.6 0 0 1-.6 1.5l1.1 1.6-1.6 1.6-1.6-1.1c-.5.3-1 .5-1.5.6l-.3 1.9h-2.2l-.3-1.9a6.6 6.6 0 0 1-1.5-.6l-1.6 1.1-1.6-1.6 1.1-1.6a6.6 6.6 0 0 1-.6-1.5l-1.9-.3v-2.2l1.9-.3c.1-.5.3-1 .6-1.5L5.1 7.3l1.6-1.6 1.6 1.1c.5-.3 1-.5 1.5-.6l.3-1.9h2.2l.3 1.9c.5.1 1 .3 1.5.6l1.6-1.1 1.6 1.6-1.1 1.6c.3.5.5 1 .6 1.5l1.9.3z";
+const ICON_HOME: &str = "M3.5 10.5 12 3.5l8.5 7M5.5 9v11.5h4.5v-6h4v6h4.5V9";
+const ICON_SEARCH: &str = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4.55-4.55";
+const ICON_DOC: &str = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6";
+const ICON_SERVER: &str = "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 7.5h.01M7 16.5h.01";
+const ICON_CAL: &str = "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4";
+const ICON_ALERT: &str = "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01";
+const ICON_TODO: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12.2l2.4 2.4 4.6-5.1";
+const ICON_FOLDER: &str = "M4 20h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z";
+const ICON_PANEL: &str = "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16";
+const ICON_MORE: &str = "M4 7h16M4 12h16M4 17h16";
+const ICON_PLUS: &str = "M12 5v14M5 12h14";
+const ICON_GEAR: &str = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
 
 fn icon(d: &str) -> Markup {
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" { path d=(d) {} } }
@@ -71,17 +72,16 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
         (DOCTYPE)
         @let tc = app.theme.get();
         @let th = tc.theme();
-        @let ide = th.layout == "ide";
-        html lang="ko" data-theme=(th.id) data-mode=(tc.mode) data-layout=(th.layout) {
+        html lang="ko" data-theme=(th.id) data-mode=(tc.mode) data-layout="ide" {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
                 @match tc.mode.as_str() {
-                    "light" => meta name="theme-color" content=(th.light.nav);,
-                    "dark" => meta name="theme-color" content=(th.dark.nav);,
+                    "light" => meta name="theme-color" content=(th.light.bg);,
+                    "dark" => meta name="theme-color" content=(th.dark.bg);,
                     _ => {
-                        meta name="theme-color" media="(prefers-color-scheme: light)" content=(th.light.nav);
-                        meta name="theme-color" media="(prefers-color-scheme: dark)" content=(th.dark.nav);
+                        meta name="theme-color" media="(prefers-color-scheme: light)" content=(th.light.bg);
+                        meta name="theme-color" media="(prefers-color-scheme: dark)" content=(th.dark.bg);
                     }
                 }
                 meta name="apple-mobile-web-app-capable" content="yes";
@@ -91,81 +91,58 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                 link rel="manifest" href="/manifest.webmanifest";
                 link rel="apple-touch-icon" href="/apple-touch-icon.png";
                 link rel="icon" href="/icons/icon-192.png";
+                link rel="preload" href="/static/fonts/pretendard.woff2" as="font" type="font/woff2" crossorigin;
                 link rel="stylesheet" href="/static/app.css";
                 link rel="stylesheet" href="/static/themes.css";
                 title { (title) " · 업무 관리" }
             }
             body {
-                @if ide {
-                    div.shell.ide {
-                        nav.rail aria-label="바로 가기" {
-                            a.rail-mark href="/" title="대시보드" { "업" }
-                            @for n in &nav {
-                                a.rail-btn.on[is_active(current, &n.path)] href=(n.path) title=(n.title) aria-label=(n.title) { (icon(icon_for(&n.path))) }
-                            }
-                            span.rail-gap {}
-                            a.rail-btn.on[settings_active] href="/settings" title="설정" aria-label="설정" { (icon(ICON_GEAR)) }
+                div.shell.ide {
+                    nav.side aria-label="메뉴" {
+                        a.appmark href="/" {
+                            img src="/icons/icon-192.png" alt="" width="22" height="22";
+                            span { "업무 관리" }
                         }
-                        nav.side {
-                            form.side-search method="get" action="/search" role="search" {
-                                (icon(ICON_SEARCH))
-                                input type="search" name="q" placeholder="검색" aria-label="검색";
-                            }
-                            div.side-label { "메뉴" }
-                            @for n in &nav {
-                                a.sitem.on[is_active(current, &n.path)] href=(n.path) {
-                                    span.st { (n.title) }
-                                    span.ss { (nav_sub(app, &n.path)) }
-                                }
-                            }
-                            div.side-label { "관리" }
-                            a.sitem.on[settings_active] href="/settings" { span.st { "설정" } span.ss { "색상 · 연결 · 색인" } }
+                        button.cmdk-open type="button" data-cmdk aria-label="검색 또는 이동 (Ctrl+K)" {
+                            (icon(ICON_SEARCH)) span { "검색 또는 이동" } kbd { "Ctrl K" }
                         }
-                        div.work {
-                            div.tabbar data-current=(current) data-title=(title) {
-                                div.tabs-open {
-                                    a.wtab.on href=(current) { span.dot {} span.tt { (title) } }
-                                }
-                                a.wtab-add href="/a/doc-new" title="새 기술 문서" aria-label="새 기술 문서" { "+" }
-                                button.aux-toggle type="button" title="보조 패널" aria-label="보조 패널 열기·닫기" { (icon(ICON_PANEL)) }
-                            }
-                            div.workbody {
-                                main {
-                                    @if current != "/search" && current != "/" {
-                                        form.prompt method="get" action="/search" role="search" {
-                                            span.pr aria-hidden="true" { ">" }
-                                            input type="search" name="q" placeholder="검색어를 입력하십시오" aria-label="검색";
-                                        }
-                                    }
-                                    h1.pagetitle { (title) }
-                                    (body)
-                                }
-                                aside.aux aria-label="보조 패널" {
-                                    div.aux-head { "이 화면" }
-                                    nav.aux-toc {}
-                                    div.aux-head { "바로 가기" }
-                                    a.aux-link href="/a/doc-new" { "새 기술 문서" }
-                                    a.aux-link href="/p/todo" { "할 일" }
-                                    a.aux-link href="/search" { "통합 검색" }
-                                }
-                            }
-                            (status_bar(app, th.name))
-                        }
-                    }
-                } @else {
-                div.shell {
-                    nav.side {
-                        a.brand href="/" { "업무 관리" }
+                        div.side-label { "메뉴" }
                         @for n in &nav {
-                            a.navlink.on[is_active(current, &n.path)] href=(n.path) { (icon(icon_for(&n.path))) span { (n.title) } }
+                            a.sitem.on[is_active(current, &n.path)] href=(n.path) aria-current=[is_active(current, &n.path).then_some("page")] {
+                                (icon(icon_for(&n.path)))
+                                span.st { (n.title) }
+                                @if let Some(c) = nav_count(app, &n.path) { span.badge { (c) } }
+                            }
                         }
-                        a.navlink.on[settings_active] href="/settings" { (icon(ICON_GEAR)) span { "설정" } }
+                        div.side-label { "관리" }
+                        a.sitem.on[settings_active] href="/settings" aria-current=[settings_active.then_some("page")] {
+                            (icon(ICON_GEAR)) span.st { "설정" }
+                        }
                     }
-                    main {
-                        h1.pagetitle { (title) }
-                        (body)
+                    div.work {
+                        div.tabbar data-current=(current) data-title=(title) {
+                            div.tabs-open {
+                                a.wtab.on href=(current) { span.dot {} span.tt { (title) } }
+                            }
+                            a.wtab-add href="/a/doc-new" title="새 기술 문서" aria-label="새 기술 문서" { (icon(ICON_PLUS)) }
+                            button.aux-toggle type="button" title="보조 패널" aria-label="보조 패널 열기·닫기" { (icon(ICON_PANEL)) }
+                        }
+                        div.workbody {
+                            main {
+                                h1.pagetitle { (title) }
+                                (body)
+                            }
+                            aside.aux aria-label="보조 패널" {
+                                div.aux-head { "이 화면" }
+                                nav.aux-toc {}
+                                div.aux-head { "바로 가기" }
+                                a.aux-link href="/a/doc-new" { "새 기술 문서" }
+                                a.aux-link href="/p/todo" { "할 일" }
+                                a.aux-link href="/search" { "통합 검색" }
+                            }
+                        }
+                        (status_bar(app, th.name))
                     }
-                }
                 }
                 nav.tabs {
                     @for n in nav.iter().filter(|n| n.mobile) {
@@ -180,20 +157,16 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
     .into_string()
 }
 
-/// IDE 배치 사이드바 항목 아래 보조줄
-fn nav_sub(app: &App, path: &str) -> String {
-    let n = |k: &str| app.query().count(Some(k)).unwrap_or(0);
-    match path {
-        "/" => "오늘 요약".into(),
-        "/search" => "문서 · 명령어 · 일정".into(),
-        "/p/docs" => format!("문서 {}개", n("doc")),
-        "/p/todo" => format!("할 일 {}개", n("todo")),
-        "/p/t-device" => format!("장비 {}대", n("device")),
-        "/p/t-schedule" => format!("일정 {}개", n("schedule")),
-        "/p/t-incident" => format!("장애 {}건", n("incident")),
-        "/p/org" => "OneDrive 자동 분류".into(),
-        p => p.to_string(),
-    }
+/// 사이드바 항목 오른쪽 개수
+fn nav_count(app: &App, path: &str) -> Option<usize> {
+    let kind = match path {
+        "/p/docs" => "doc",
+        "/p/todo" => "todo",
+        "/p/t-device" => "device",
+        "/p/t-incident" => "incident",
+        _ => return None,
+    };
+    app.query().count(Some(kind)).ok().filter(|n| *n > 0)
 }
 
 /// IDE 배치 하단 상태 표시줄
@@ -277,7 +250,7 @@ fn checklist(c: &Checklist) -> Markup {
                                 @for (k, v) in &it.hidden { input type="hidden" name=(k) value=(v); }
                                 button.tick type="submit" aria-pressed=(if it.done { "true" } else { "false" })
                                     title=(if it.done { "완료 취소" } else { "완료" }) aria-label=(format!("{} {}", it.title, if it.done { "완료 취소" } else { "완료" })) {
-                                    @if it.done { "✓" }
+                                    svg.tick-mark viewBox="0 0 16 16" aria-hidden="true" { path d="M4 8.4l2.6 2.6L12 5.4" {} }
                                 }
                             }
                             span.check-main {

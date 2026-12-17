@@ -116,6 +116,10 @@ pub fn router(app: Shared) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
+        .route("/static/fonts/pretendard.woff2", get(|| async {
+            ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], include_bytes!("../assets/fonts/PretendardVariable-subset.woff2").as_slice()).into_response()
+        }))
+        .route("/static/fonts/LICENSE.txt", get(|| asset("text/plain; charset=utf-8", include_str!("../assets/fonts/Pretendard-OFL.txt"))))
         .route("/sw.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/sw.js"))))
         .route(
             "/manifest.webmanifest",
@@ -624,7 +628,7 @@ mod tests {
     async fn theme_pick_applies_everywhere() {
         let (app, _d) = test_app();
         let (_, b) = get(&app, "/").await;
-        assert!(b.contains(r#"data-theme="navy" data-mode="system""#), "기본 테마");
+        assert!(b.contains(r#"data-theme="graphite" data-mode="system""#), "기본 테마");
         let (_, b) = get(&app, "/settings").await;
         assert!(b.contains("화면 색상") && b.contains("포레스트 그린") && b.contains("사용 중"));
 
@@ -635,26 +639,25 @@ mod tests {
         assert!(loc.starts_with("/settings?theme="), "{loc}");
         let (_, b) = get(&app, "/p/docs").await;
         assert!(b.contains(r#"data-theme="forest" data-mode="dark""#));
-        assert!(b.contains(r##"name="theme-color" content="#060c09""##), "어두운 사이드바 색");
+        assert!(b.contains(r##"name="theme-color" content="#0b120e""##), "어두운 바탕색");
 
         let (_, loc, _) = post(&app, "/settings/theme", &[("theme", "neon"), ("mode", "dark")], Some("http://ewm.test")).await;
         assert!(loc.contains(&ewm_core_api::url_encode("오류")), "{loc}");
         assert_eq!(app.theme.get().theme, "forest", "잘못된 값은 저장하지 않는다");
 
-        // IDE 다크: 아이콘 줄·탭 바·보조 패널·상태 표시줄이 붙고, 기존 메뉴는 그대로
+        // 새 배치: 사이드바(개수 배지)·탭 바·명령 팔레트 버튼·보조 패널·상태 표시줄, 기존 메뉴는 그대로
         app.theme.set("ide", "dark").unwrap();
+        assert_eq!(app.theme.get().theme, "graphite", "이전 'IDE 다크' 설정은 그래파이트로");
         for uri in ["/", "/p/docs", "/a/doc-new", "/search?q=grub2", "/settings"] {
             let (s, b) = get(&app, uri).await;
             assert_eq!(s, StatusCode::OK, "{uri}");
-            assert!(b.contains(r#"data-layout="ide""#) && b.contains("class=\"rail\"") && b.contains("statusbar"), "{uri}");
+            assert!(b.contains(r#"data-layout="ide""#) && b.contains("data-cmdk") && b.contains("statusbar"), "{uri}");
             assert!(b.contains("tabbar") && b.contains("aux") && b.contains("nav class=\"tabs\""), "{uri}");
-            assert!(b.contains("기술 문서") && b.contains("문서 ") && b.contains("레코드 "), "{uri}");
+            assert!(b.contains("기술 문서") && b.contains("class=\"badge\"") && b.contains("레코드 "), "{uri}");
         }
-        let (_, b) = get(&app, "/p/docs").await;
-        assert!(b.contains("검색어를 입력하십시오"), "본문 위 빠른 검색");
-        app.theme.set("navy", "system").unwrap();
-        let (_, b) = get(&app, "/").await;
-        assert!(!b.contains("statusbar") && b.contains(r#"data-layout="basic""#), "다른 테마로 돌아가면 기존 배치");
+        let (s, font) = router(app.clone()).oneshot(Request::get("/static/fonts/pretendard.woff2").body(Body::empty()).unwrap()).await.map(|r| (r.status(), r.headers().get("content-type").cloned())).unwrap();
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(font.unwrap(), "font/woff2");
 
         let (s, css) = get(&app, "/static/themes.css").await;
         assert_eq!(s, StatusCode::OK);
@@ -1024,7 +1027,7 @@ mod tests {
         assert!(b.contains("2026-12-16 (수)") && b.contains("완료 1개"), "{b}");
         let (_, b) = get(&app, &format!("/p/todo-log?uid={}", ewm_core_api::url_encode("todo-log:완료 기록/2026-12-16.md"))).await;
         assert!(b.contains("겹침확인 끝낸일") && b.contains("완료 10:05") && b.contains("KCB"), "{b}");
-        assert!(b.contains("class=\"navlink on\" href=\"/p/todo\""), "할 일 메뉴가 켜짐");
+        assert!(b.contains("class=\"sitem on\" href=\"/p/todo\""), "할 일 메뉴가 켜짐");
         let (_, b) = get(&app, "/p/todo").await;
         assert!(b.contains("href=\"/p/todo-log\""));
         // 체크하면 새 경로의 완료 기록에 남는다

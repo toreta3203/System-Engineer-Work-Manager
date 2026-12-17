@@ -305,7 +305,7 @@
     root.setAttribute("data-theme", theme);
     root.setAttribute("data-mode", mode);
     form.querySelectorAll(".tprev").forEach(function (p) { p.setAttribute("data-mode", mode); });
-    var nav = getComputedStyle(root).getPropertyValue("--nav").trim();
+    var nav = getComputedStyle(root).getPropertyValue("--bg").trim();
     document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { if (nav) m.setAttribute("content", nav); });
     var changed = theme !== form.dataset.savedTheme || mode !== form.dataset.savedMode;
     if (reset) reset.hidden = !changed;
@@ -396,4 +396,87 @@
     toc.appendChild(a);
   });
   if (!toc.children.length) { var head = toc.previousElementSibling; if (head) head.hidden = true; }
+})();
+
+// 명령 팔레트 (Ctrl+K / ⌘K): 메뉴 이동, 새 문서, 문서 검색
+(function () {
+  var opener = document.querySelector("[data-cmdk]");
+  var nav = Array.prototype.slice.call(document.querySelectorAll(".side .sitem"));
+  if (!opener && !nav.length) return;
+  var SEARCH = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4.55-4.55"></path></svg>';
+  var DOC = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"></path></svg>';
+  var PLUS = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
+  var root = document.createElement("div");
+  root.className = "cmdk";
+  root.hidden = true;
+  root.innerHTML = '<div class="cmdk-box" role="dialog" aria-modal="true" aria-label="검색 또는 이동">' +
+    '<div class="cmdk-in">' + SEARCH + '<input type="text" placeholder="메뉴, 문서, 명령어를 검색하십시오" aria-label="검색어" autocomplete="off" spellcheck="false"></div>' +
+    '<ul class="cmdk-list" role="listbox"></ul>' +
+    '<div class="cmdk-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 선택</span><span><kbd>Enter</kbd> 열기</span><span><kbd>Esc</kbd> 닫기</span></div></div>';
+  document.body.appendChild(root);
+  var input = root.querySelector("input"), list = root.querySelector(".cmdk-list");
+  var base = nav.map(function (a) {
+    var ic = a.querySelector("svg");
+    return { title: a.querySelector(".st").textContent.trim(), href: a.getAttribute("href"), icon: ic ? ic.outerHTML : "", group: "이동" };
+  });
+  base.unshift({ title: "새 기술 문서", href: "/a/doc-new", icon: PLUS, group: "작업", hint: "" });
+  var items = [], sel = 0, seq = 0, timer;
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function render() {
+    var html = "", g = "";
+    items.forEach(function (it, i) {
+      if (it.group !== g) { g = it.group; html += '<li class="cmdk-group" role="presentation">' + esc(g) + "</li>"; }
+      html += '<li class="cmdk-item' + (i === sel ? " sel" : "") + '" role="option" data-i="' + i + '" aria-selected="' + (i === sel) + '">' + (it.icon || "") + "<span>" + esc(it.title) + "</span>" + (it.hint ? '<span class="hint2">' + esc(it.hint) + "</span>" : "") + "</li>";
+    });
+    list.innerHTML = html || '<li class="cmdk-group">결과가 없습니다</li>';
+    var s = list.querySelector(".sel");
+    if (s) s.scrollIntoView({ block: "nearest" });
+  }
+  function update() {
+    var q = input.value.trim().toLowerCase();
+    items = base.filter(function (it) { return !q || it.title.toLowerCase().indexOf(q) >= 0; });
+    if (q) items.unshift({ title: "'" + input.value.trim() + "' 통합 검색", href: "/search?q=" + encodeURIComponent(input.value.trim()), icon: SEARCH, group: "검색", hint: "Enter" });
+    sel = 0;
+    render();
+    clearTimeout(timer);
+    if (q.length < 2) return;
+    var my = ++seq;
+    timer = setTimeout(function () {
+      fetch("/search/results?kind=doc&q=" + encodeURIComponent(input.value.trim()), { headers: { "X-Partial": "1" } })
+        .then(function (r) { return r.text(); })
+        .then(function (html) {
+          if (my !== seq) return;
+          var box = document.createElement("div");
+          box.innerHTML = html;
+          var docs = Array.prototype.slice.call(box.querySelectorAll(".hit > a")).slice(0, 6).map(function (a) {
+            var t = a.querySelector(".hit-title, strong, h3");
+            return { title: (t ? t.textContent : a.textContent).trim().slice(0, 80), href: a.getAttribute("href"), icon: DOC, group: "문서" };
+          });
+          if (!docs.length) return;
+          items = items.filter(function (it) { return it.group !== "문서"; }).concat(docs);
+          render();
+        })
+        .catch(function () {});
+    }, 160);
+  }
+  function open() {
+    root.hidden = false;
+    input.value = "";
+    update();
+    setTimeout(function () { input.focus(); }, 0);
+  }
+  function close() { root.hidden = true; }
+  function go(i) { var it = items[i]; if (it) { close(); location.href = it.href; } }
+  if (opener) opener.addEventListener("click", open);
+  document.addEventListener("keydown", function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === "k" || ev.key === "K")) { ev.preventDefault(); root.hidden ? open() : close(); return; }
+    if (root.hidden) return;
+    if (ev.key === "Escape") { ev.preventDefault(); close(); }
+    else if (ev.key === "ArrowDown") { ev.preventDefault(); sel = Math.min(items.length - 1, sel + 1); render(); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); sel = Math.max(0, sel - 1); render(); }
+    else if (ev.key === "Enter") { ev.preventDefault(); go(sel); }
+  });
+  input.addEventListener("input", update);
+  list.addEventListener("click", function (ev) { var li = ev.target.closest(".cmdk-item"); if (li) go(+li.dataset.i); });
+  root.addEventListener("mousedown", function (ev) { if (ev.target === root) close(); });
 })();
