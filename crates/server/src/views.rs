@@ -12,6 +12,7 @@ use crate::markdown;
 const ICON_HOME: &str = "M3.5 10.5 12 3.5l8.5 7M5.5 9v11.5h4.5v-6h4v6h4.5V9";
 const ICON_SEARCH: &str = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4.55-4.55";
 /// Lucide clipboard-list
+const ICON_HISTORY: &str = "M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4.5h4.5M12 7.5V12l3 2";
 const ICON_CLIPBOARD: &str = "M9 3h6a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01";
 const ICON_DOC: &str = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6";
 const ICON_SERVER: &str = "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 7.5h.01M7 16.5h.01";
@@ -37,6 +38,7 @@ fn icon_for(path: &str) -> &'static str {
         "/p/org" => ICON_FOLDER,
         "/p/todo" => ICON_TODO,
         "/p/workdocs" => ICON_CLIPBOARD,
+        "/p/history" => ICON_HISTORY,
         _ => ICON_DOC,
     }
 }

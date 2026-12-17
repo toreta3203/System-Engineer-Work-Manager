@@ -9,6 +9,8 @@
 
 use std::collections::BTreeMap;
 
+mod history;
+
 use ewm_adapter_excel::{self as xl, TableDef, CUSTOMER_FIELD};
 use ewm_core_api::*;
 
@@ -82,6 +84,8 @@ impl Plugin for TablesPlugin {
             reg.add_page(format!("t-{}", d.kind), Box::new(ListPage { kind: d.kind.clone() }));
         }
         reg.add_page("row", Box::new(RowPage));
+        reg.add_menu(MenuItem { title: "작업 이력".into(), path: "/p/history".into(), order: 22, mobile_tab: false });
+        reg.add_page("history", Box::new(history::HistoryPage));
         reg.add_action("row-new", Box::new(RowNew));
         reg.add_action("row-edit", Box::new(RowEdit));
         reg.add_dashboard_card(12, Box::new(DeviceCountCard));

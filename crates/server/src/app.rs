@@ -664,6 +664,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn work_history_by_customer_and_project() {
+        let (app, dir) = test_app();
+        let w = dir.path().join("vault/작업 기록");
+        std::fs::create_dir_all(&w).unwrap();
+        std::fs::write(w.join("a.md"), "---\ncustomer: KCB\nproject: 차세대\nwork_date: 2026-11-02\nstatus: 완료\n---\n# A\n- [x] 하나\n").unwrap();
+        std::fs::write(w.join("b.md"), "---\ncustomer: kcb\nproject: DR\nwork_date: 2026-12-10\nstatus: 진행 중\n---\n# B\n").unwrap();
+        std::fs::write(w.join("c.md"), "---\ncustomer: 우리은행\nwork_date: 2026-12-01\n---\n# C\n").unwrap();
+        app.indexer.run().unwrap();
+        // 고객사 목록: 대소문자 다른 KCB 는 한 곳으로
+        let (s, b) = get(&app, "/p/history").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("작업 이력") && b.contains("우리은행"));
+        assert_eq!(b.matches("/p/history?customer=kcb").count() + b.matches("/p/history?customer=KCB").count() >= 1, true);
+        // 고객사 이력: 월별, 프로젝트 칩, 요약
+        let (_, b) = get(&app, "/p/history?customer=KCB").await;
+        assert!(b.contains("2026년 12월") && b.contains("2026년 11월"), "월별 묶음");
+        assert!(b.contains("project=%EC%B0%A8%EC%84%B8%EB%8C%80") && b.contains("project=DR"), "프로젝트 칩");
+        assert!(b.contains("2건 (진행 중 1건)"), "요약");
+        assert!(!b.contains(">C<") && !b.contains("우리은행 · "), "다른 고객사 제외");
+        // 프로젝트로 좁히기
+        let (_, b) = get(&app, "/p/history?customer=KCB&project=%EC%B0%A8%EC%84%B8%EB%8C%80").await;
+        assert!(b.contains("2026년 11월") && !b.contains("2026년 12월"));
+        // 문서 보기에서 작업 이력으로
+        let (_, b) = get(&app, &format!("/p/doc?uid={}", ewm_core_api::url_encode("doc:작업 기록/a.md"))).await;
+        assert!(b.contains("/p/history?customer=KCB&amp;project="));
+    }
+
+    #[tokio::test]
     async fn work_docs_new_list_check_and_edit() {
         let (app, dir) = test_app();
         let (s, b) = get(&app, "/a/work-new").await;

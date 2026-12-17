@@ -323,6 +323,14 @@ impl PageProvider for DocPage {
         actions.push(("수정".into(), format!("/a/doc-edit?uid={}", url_encode(&doc.uid))));
         let work = doc.kind == "workdoc";
         actions.push(("목록으로".into(), if work { "/p/workdocs".into() } else { "/p/docs".into() }));
+        // 이 고객사(·프로젝트)의 작업 이력
+        if let Some(c) = doc.fields.get("customer").map(|c| c.trim()).filter(|c| !c.is_empty() && !c.contains(',')) {
+            let mut href = format!("/p/history?customer={}", url_encode(c));
+            if let Some(p) = doc.fields.get("project").map(|p| p.trim()).filter(|p| !p.is_empty()) {
+                href.push_str(&format!("&project={}", url_encode(p)));
+            }
+            actions.push(("작업 이력".into(), href));
+        }
         blocks.push(Block::Actions(actions));
         if let Some(m) = params.get("msg").filter(|m| !m.is_empty()) {
             blocks.push(Block::Notice { tone: "warning".into(), text: m.clone() });
