@@ -43,6 +43,7 @@
           var ni = b3.querySelector('.inline-add input[name="value"]');
           t("추가: 입력 칸 비고 포커스 유지", ni.value === "" && document.activeElement === ni);
           t("추가: 같은 페이지 (이동 없음)", window.__stay === "same-page" && !navigated);
+          t("추가: 스크롤 유지", Math.abs(window.scrollY - y0) < 2, window.scrollY + " vs " + y0);
 
           chip.querySelector(".chip-x").click();
           wait(function () { return box() !== b3; }, function (ok4) {

@@ -888,3 +888,5 @@ input { text-overflow: ellipsis; }
   .pv-add-input { font-size: 16px; }
 }
 li.check.is-busy { opacity: .55; pointer-events: none; }
+/* 부분 갱신으로 바꿔 끼운 카드: 펼침 애니메이션 없이 그 높이로 바로 */
+details.fgroup.no-anim, details.fgroup.no-anim::details-content { transition: none !important; }

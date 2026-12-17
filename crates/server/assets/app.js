@@ -845,14 +845,19 @@
         var doc = new DOMParser().parseFromString(html, "text/html");
         var fresh = doc.getElementById(box.id);
         if (!fresh) throw new Error();
+        // 카드를 바꿔 끼울 때 펼침 애니메이션이 다시 돌면 높이가 0에서 커지며 화면이 움직이므로 끈다
+        fresh.classList.add("no-anim");
         fresh.open = box.open;
+        var keepY = window.scrollY;
         box.replaceWith(fresh);
+        window.scrollTo(0, keepY);
+        requestAnimationFrame(function () { requestAnimationFrame(function () { fresh.classList.remove("no-anim"); }); });
         initBox(fresh);
         var note = doc.querySelector(".choice-msg");
         fresh.querySelectorAll(".choice-msg").forEach(function (n) { n.remove(); });
         if (note && note.classList.contains("tone-critical")) fresh.querySelector(".fgroup-body").prepend(note);
-        if (focusSel) { var f = fresh.querySelector(focusSel); if (f) f.focus(); }
-        else if (sub && sub.classList.contains("seg")) { var s = fresh.querySelector('.choice-sort button[value="' + sub.value + '"]'); if (s) s.focus(); }
+        if (focusSel) { var f = fresh.querySelector(focusSel); if (f) f.focus({ preventScroll: true }); }
+        else if (sub && sub.classList.contains("seg")) { var s = fresh.querySelector('.choice-sort button[value="' + sub.value + '"]'); if (s) s.focus({ preventScroll: true }); }
       })
       .catch(function () {
         btns.forEach(function (b) { b.disabled = false; });
@@ -924,10 +929,10 @@
           // 추가가 끝났으면 칸을 비우고, 이어서 입력할 수 있게 커서를 둔다
           nf.reset();
           var t = nf.querySelector('input[name="text"]');
-          if (t) t.focus();
+          if (t) t.focus({ preventScroll: true });
         } else if (focusName && nf) {
           var e = nf.querySelector('[name="' + focusName + '"]');
-          if (e) e.focus();
+          if (e) e.focus({ preventScroll: true });
         }
       })
       .catch(function () {

@@ -10,6 +10,7 @@ BIN=${TMPDIR:-/tmp}/ewm-uitest-bin/uitest
 
 # 선택지 관리·할 일: 설정과 파일이 바뀌므로 빈 data 폴더로 띄운 시험용 서버에서만 돌린다 (포트 8099)
 if [ -x "${EWM_BIN:-}" ]; then
+  if curl -s -o /dev/null http://127.0.0.1:8099/; then echo "포트 8099 를 이미 쓰고 있습니다. 시험용 서버를 띄울 수 없습니다."; exit 1; fi
   T=$(mktemp -d)
   mkdir -p "$T/vault" "$T/data" "$T/todo"; echo "# 시험" > "$T/vault/a.md"
   printf 'data_dir = "%s/data"\n[server]\nbind = "127.0.0.1"\nport = 8099\n[index]\nrescan_seconds = 30\n[[sources]]\nid = "vault"\nadapter = "obsidian"\npath = "%s/vault"\n[[sources]]\nid = "todo"\nadapter = "todo"\npath = "%s/todo"\n' "$T" "$T" "$T" > "$T/config.toml"
