@@ -138,10 +138,10 @@ impl Calendars {
 
 pub fn validate_url(u: &str) -> Result<(), String> {
     if !u.starts_with("https://") {
-        return Err("https:// 로 시작하는 주소여야 해요.".into());
+        return Err("https:// 로 시작하는 주소를 입력하십시오.".into());
     }
     if u.contains(char::is_whitespace) {
-        return Err("주소에 공백이 있어요.".into());
+        return Err("주소에 공백이 포함되어 있습니다.".into());
     }
     Ok(())
 }
@@ -155,7 +155,7 @@ pub fn mask(u: &str) -> String {
 fn download(url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
     let resp = agent.get(url).call().map_err(|e| match e {
-        ureq::Error::Status(code, _) => format!("서버가 {code} 로 응답 (주소가 바뀌었거나 재설정되었을 수 있어요)"),
+        ureq::Error::Status(code, _) => format!("서버가 {code} 로 응답 (주소가 변경되었거나 재설정되었을 수 있습니다)"),
         other => format!("연결 실패: {other}"),
     })?;
     let mut body = Vec::new();
@@ -163,7 +163,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
     resp.into_reader().take(MAX_BYTES).read_to_end(&mut body).map_err(|e| e.to_string())?;
     let head = String::from_utf8_lossy(&body[..body.len().min(200)]).to_string();
     if !head.trim_start_matches('\u{feff}').trim_start().starts_with("BEGIN:VCALENDAR") {
-        return Err("iCal 형식이 아니에요. 'iCal 형식의 비공개 주소'를 넣었는지 확인해 주세요.".into());
+        return Err("iCal 형식이 아닙니다. 'iCal 형식의 비공개 주소'를 입력하였는지 확인하십시오.".into());
     }
     Ok(body)
 }

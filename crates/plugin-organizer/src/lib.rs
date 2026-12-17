@@ -221,7 +221,7 @@ impl PageProvider for OrgPage {
                 title: "OneDrive 정리".into(),
                 blocks: vec![
                     notice("warning", "OneDrive 정리가 아직 설정되지 않았습니다."),
-                    Block::Text("config.toml 에 아래 항목을 넣고 서버를 다시 시작하세요.".into()),
+                    Block::Text("config.toml 에 아래 항목을 추가한 후 서버를 다시 시작하십시오.".into()),
                     Block::Markdown(
                         "```toml\n[organizer]\nroot = \"~/Library/CloudStorage/OneDrive-회사이름\"\n# rules = \"…/Powershell/OneDrive_Organizer_Rules.json\"  (기본값)\n```".into(),
                     ),
@@ -625,10 +625,10 @@ fn rules_tab(svc: &Service, b: &mut Vec<Block>) {
         rules.file.maintenance_rules.iter().flat_map(|r| r.keywords.clone()).collect::<Vec<_>>().join(", "),
     ));
     b.push(Block::Properties(props));
-    b.push(Block::Actions(vec![("고치기".into(), "/a/org-doctypes".into())]));
+    b.push(Block::Actions(vec![("수정".into(), "/a/org-doctypes".into())]));
     b.push(Block::Heading("고정 폴더 (옮기지 않음)".into()));
     b.push(Block::Text(l.protected_roots.join(", ")));
-    b.push(Block::Actions(vec![("고치기".into(), "/a/org-protected".into())]));
+    b.push(Block::Actions(vec![("수정".into(), "/a/org-protected".into())]));
     b.push(Block::Heading(format!(
         "폴더 유형 규칙 ({}) · 검토 규칙 ({})",
         l.route_rules.len(),
@@ -768,7 +768,7 @@ impl ActionProvider for OrgAction {
             }
             "approve" => {
                 let plan_id = get("plan");
-                let saved = svc.plan(&plan_id).ok_or_else(|| q("미리보기를 찾을 수 없습니다. 새로 만들어 주세요."))?;
+                let saved = svc.plan(&plan_id).ok_or_else(|| q("미리보기를 찾을 수 없습니다. 미리보기를 다시 생성하십시오."))?;
                 let moves: Vec<String> = saved
                     .plan
                     .entries
@@ -782,7 +782,7 @@ impl ActionProvider for OrgAction {
                     moves.into_iter().enumerate().filter(|(i, _)| get(&format!("pick_{i}")) == "1").map(|(_, s)| s).collect()
                 };
                 if picked.is_empty() {
-                    let mut b = vec![notice("warning", "옮길 항목을 고르세요.")];
+                    let mut b = vec![notice("warning", "이동할 항목을 선택하십시오.")];
                     approve_tab(svc, &mut b);
                     return Ok(ActionResult::Page(page("승인 대기", b)));
                 }
@@ -817,7 +817,7 @@ impl ActionProvider for OrgAction {
                 let folder = get("folder");
                 if folder.trim().is_empty() {
                     let mut v = review_form(svc, &src)?;
-                    v.blocks.insert(0, notice("warning", "옮길 폴더를 고르세요."));
+                    v.blocks.insert(0, notice("warning", "이동할 폴더를 선택하십시오."));
                     return Ok(ActionResult::Page(v));
                 }
                 Ok(run_result(svc.move_to(&src, &folder)))
@@ -853,7 +853,7 @@ impl ActionProvider for OrgAction {
                     _ => {
                         return Ok(ActionResult::Page(page(
                             "설정",
-                            vec![notice("critical", "주기와 대기 시간은 숫자로 넣으세요."), Block::Form(settings_form(&svc.settings()))],
+                            vec![notice("critical", "주기와 대기 시간은 숫자로 입력하십시오."), Block::Form(settings_form(&svc.settings()))],
                         )));
                     }
                 };
@@ -891,7 +891,7 @@ fn review_form(svc: &Service, src: &str) -> Result<PageView, QueryError> {
         b.push(notice("warning", reason.clone()));
         if let Some(h) = hint {
             b.push(Block::Text(
-                "등록되지 않은 고객사라면 먼저 고객사로 추가하세요. 그다음 미리보기부터 자동으로 분류됩니다.".into(),
+                "등록되지 않은 고객사는 먼저 고객사로 추가하십시오. 그다음 미리보기부터 자동으로 분류됩니다.".into(),
             ));
             b.push(Block::Actions(vec![(
                 format!("고객사 '{h}' 추가"),
@@ -905,7 +905,7 @@ fn review_form(svc: &Service, src: &str) -> Result<PageView, QueryError> {
             hidden("src", src),
             FormField::new("folder", "옮길 폴더", FieldKind::Suggest(svc.destination_folders(&rules)))
                 .placeholder("예: 02_기술문서/Linux")
-                .help("목록에서 고르거나 분류 폴더 아래 경로를 적으세요. 없는 하위 폴더는 만들어집니다. 같은 이름이 있으면 _1 을 붙여 둘 다 보존합니다."),
+                .help("목록에서 선택하거나 분류 폴더 아래 경로를 입력하십시오. 없는 하위 폴더는 만들어집니다. 같은 이름이 있으면 _1 을 붙여 둘 다 보존합니다."),
             FormField::new(
                 "op",
                 "할 일",
@@ -978,7 +978,7 @@ fn rule_form(svc: &Service, kind: &str, p: &Params, error: Option<String>) -> Re
                 FormField::new("keywords", "키워드", FieldKind::TextArea(6))
                     .value(kw)
                     .required()
-                    .help("한 줄에 하나 (쉼표로 나눠도 됩니다). 영문 약어는 다른 단어 안에서는 잡히지 않습니다 (SOOP ≠ SOOPERS)."),
+                    .help("한 줄에 하나 (쉼표로 구분할 수도 있습니다). 영문 약어는 다른 단어 안에서는 잡히지 않습니다 (SOOP ≠ SOOPERS)."),
             );
             if kind == "tech" {
                 let vendor = get("vendor").unwrap_or_else(|| {
@@ -1000,7 +1000,7 @@ fn rule_form(svc: &Service, kind: &str, p: &Params, error: Option<String>) -> Re
             fields.push(
                 FormField::new("weak", "약한 키워드", FieldKind::TextArea(4))
                     .value(get("weak").unwrap_or_else(|| layout.tech_weak_keywords.join("\n")))
-                    .help("여러 분야에 나오는 일반 용어. 점수를 낮게 줘서 제품명 키워드가 이기게 합니다 (예: NIC)."),
+                    .help("여러 분야에 나오는 일반 용어. 점수를 낮게 부여하여 제품명 키워드가 우선하도록 합니다 (예: NIC)."),
             );
             fields.push(
                 FormField::new("ignored", "제외 키워드", FieldKind::TextArea(4))
@@ -1118,10 +1118,10 @@ fn apply_edit(kind: &str, f: &Params, file: &mut RulesFile) -> Result<String, St
                 return Ok(format!("'{orig}' 규칙 삭제 (폴더와 파일은 그대로)"));
             }
             if name.is_empty() {
-                return Err("이름을 넣으세요.".into());
+                return Err("이름을 입력하십시오.".into());
             }
             if keywords.is_empty() {
-                return Err("키워드를 하나 이상 넣으세요.".into());
+                return Err("키워드를 하나 이상 입력하십시오.".into());
             }
             if list.iter().any(|r| r.name != orig && normalize(&r.name) == normalize(&name)) {
                 return Err(format!("'{name}' 은(는) 이미 있습니다."));
@@ -1136,13 +1136,13 @@ fn apply_edit(kind: &str, f: &Params, file: &mut RulesFile) -> Result<String, St
             Ok(if orig.is_empty() {
                 format!("'{name}' 추가 · 폴더 만들기")
             } else {
-                format!("'{name}' 고치기")
+                format!("'{name}' 수정")
             })
         }
         "techopts" => {
             layout.tech_weak_keywords = parse_list(&get("weak"));
             layout.tech_ignored_keywords = parse_list(&get("ignored"));
-            layout.tech_margin = get("margin").trim().parse().map_err(|_| "점수 차이는 숫자로 넣으세요.".to_string())?;
+            layout.tech_margin = get("margin").trim().parse().map_err(|_| "점수 차이는 숫자로 입력하십시오.".to_string())?;
             Ok("약한·제외 키워드와 점수 차이 바꾸기".into())
         }
         "doctypes" => {
@@ -1216,7 +1216,7 @@ fn rule_submit(svc: &Service, kind: &str, f: &Params) -> Result<ActionResult, Qu
     };
     if f.get("op").map(String::as_str) == Some("save") && version != doc.version {
         return back(
-            "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어서 고쳐 주세요. (내 입력은 저장되지 않았습니다)".into(),
+            "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어 수정하십시오. (입력하신 내용은 저장되지 않았습니다)".into(),
         );
     }
     let summary = match apply_edit(kind, f, &mut new) {
@@ -1236,7 +1236,7 @@ fn rule_submit(svc: &Service, kind: &str, f: &Params) -> Result<ActionResult, Qu
     // 확인 화면
     let mut b = vec![];
     if version != doc.version {
-        b.push(notice("critical", "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어서 고쳐 주세요."));
+        b.push(notice("critical", "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어 수정하십시오."));
     }
     b.push(notice("ok", format!("저장하면: {summary}")));
     if doc.file.organizer.is_none() {

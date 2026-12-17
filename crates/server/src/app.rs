@@ -325,12 +325,12 @@ async fn calendar_settings(State(app): State<Shared>, headers: HeaderMap, Form(f
         let r = match f.op.as_str() {
             "save" => a.calendars.set_url(&f.id, Some(&f.url)).map(|_| {
                 a.calendars.fetch(&f.id);
-                "저장했어요".to_string()
+                "저장하였습니다".to_string()
             }),
-            "remove" => a.calendars.set_url(&f.id, None).map(|_| "연결을 끊었어요".to_string()),
+            "remove" => a.calendars.set_url(&f.id, None).map(|_| "연결을 해제하였습니다".to_string()),
             _ => {
                 a.calendars.fetch(&f.id);
-                Ok("가져왔어요".to_string())
+                Ok("가져왔습니다".to_string())
             }
         };
         if let Err(e) = a.indexer.run() {
@@ -424,20 +424,20 @@ async fn slack_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): 
     }
     let msg = blocking(&app, move |a| {
         let r: Result<String, String> = match f.op.as_str() {
-            "url" => a.slack.set_url(Some(&f.url)).map(|_| "웹후크 주소를 저장했어요".to_string()),
-            "remove" => a.slack.set_url(None).map(|_| "Slack 연결을 끊었어요".to_string()),
+            "url" => a.slack.set_url(Some(&f.url)).map(|_| "웹후크 주소를 저장하였습니다".to_string()),
+            "remove" => a.slack.set_url(None).map(|_| "Slack 연결을 해제하였습니다".to_string()),
             "test" => a.slack.send_test(a.query(), ewm_core_api::unix_now()),
             "schedule" => (|| {
                 let mut s = a.slack.settings();
-                s.minute = crate::notify::parse_time(&f.time).ok_or("시각은 HH:MM 형식이에요.")?;
+                s.minute = crate::notify::parse_time(&f.time).ok_or("시각은 HH:MM 형식으로 입력하십시오.")?;
                 s.daily = f.days == "daily";
                 let link = f.link.trim().trim_end_matches('/');
                 if !link.is_empty() && !link.starts_with("https://") {
-                    return Err("링크 주소는 https:// 로 시작해야 해요.".to_string());
+                    return Err("링크 주소는 https:// 로 시작해야 합니다.".to_string());
                 }
                 s.link = link.to_string();
                 a.slack.save_settings(&s)?;
-                Ok(format!("{} {}에 보내도록 저장했어요", if s.daily { "매일" } else { "평일" }, s.time_str()))
+                Ok(format!("{} {}에 발송하도록 저장하였습니다", if s.daily { "매일" } else { "평일" }, s.time_str()))
             })(),
             _ => Err("알 수 없는 요청".into()),
         };
@@ -649,7 +649,7 @@ mod tests {
         // 같은 제목은 거절
         let (s, _, b) = post(&app, "/a/doc-new", &form, None).await;
         assert_eq!(s, StatusCode::OK);
-        assert!(b.contains("이미 있어요"));
+        assert!(b.contains("이미 존재합니다"));
 
         // 고치기 (섹션별): 그대로 저장하면 파일이 안 바뀌고, 한 섹션만 고치면 그 부분만 바뀐다
         let uid = ewm_core_api::url_encode("doc:Linux/새폴더/멀티패스 점검- 절차.md");
@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER, "{loc}");
         assert!(loc.contains("DEV-0005"));
         let (_, b) = get(&app, &loc).await;
-        assert!(b.contains("SN-NEW-001") && b.contains("고치기"));
+        assert!(b.contains("SN-NEW-001") && b.contains("수정"));
         assert_eq!(crate::app::search(&app, "SN-NEW-001", None, 10).unwrap().len(), 1);
 
         // Excel에서 열려 있으면(잠금 파일) 저장 거절, 입력값 유지
@@ -789,13 +789,13 @@ mod tests {
         // 오래된 원래 값으로 다시 보내면 (그사이 바뀐 것) 충돌
         let (s, _, b) = post(&app, "/a/row-edit", &form, None).await;
         assert_eq!(s, StatusCode::OK);
-        assert!(b.contains("이 행이 바뀌었어요"));
+        assert!(b.contains("이 행이 변경되어"));
 
         // 새 표 파일이 없으면 임시 양식으로 만든다
         std::fs::remove_file(dir.path().join("excel/장애이력.xlsx")).unwrap();
         app.indexer.run().unwrap();
         let (_, b) = get(&app, "/a/row-new?kind=incident").await;
-        assert!(b.contains("임시 양식으로 만들어요"));
+        assert!(b.contains("임시 양식으로 생성합니다"));
         let (s, loc, _) = post(&app, "/a/row-new", &[("_kind", "incident"), ("c_제목", "첫 장애"), ("c_고객사", "가나다전자")], None).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert!(loc.contains("INC-0001"));
@@ -837,7 +837,7 @@ mod tests {
     async fn todo_add_check_and_search() {
         let (app, dir) = test_app();
         let (_, b) = get(&app, "/").await;
-        assert!(b.contains("할 일") && b.contains("남은 할 일이 없어요") && b.contains("action=\"/a/todo-add\""));
+        assert!(b.contains("할 일") && b.contains("남은 할 일이 없습니다") && b.contains("action=\"/a/todo-add\""));
 
         // 다른 사이트에서 보낸 요청은 거절
         let (s, _, _) = post(&app, "/a/todo-add", &[("text", "x")], Some("https://evil.example")).await;
@@ -907,7 +907,7 @@ mod tests {
 
         // 오래된 키로는 바꾸지 않는다
         let (s, _, b) = post(&app, "/a/todo-toggle", &[("path", "할일.md"), ("line", "4"), ("key", &done_key)], None).await;
-        assert!(s == StatusCode::OK && b.contains("찾지 못했어요"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("찾지 못하였습니다"), "{b}");
         assert!(std::fs::read_to_string(&file).unwrap().contains("- [ ] 보고서 보내기\n"));
         // 원본 폴더 밖 경로는 거절
         let (_, _, b) = post(&app, "/a/todo-toggle", &[("path", "../config.toml"), ("line", "0"), ("key", "x")], None).await;
@@ -997,7 +997,7 @@ mod tests {
         // 안 끝난 할 일이 없으면 보내지 않고 그날은 확인한 것으로 남긴다 (네트워크 안 씀)
         post(&app, "/settings/slack", &[("op", "schedule"), ("time", "00:00"), ("days", "daily")], None).await;
         app.slack.tick(app.query(), ewm_core_api::unix_now());
-        assert!(app.slack.status().note.unwrap_or_default().contains("보내지 않았어요"));
+        assert!(app.slack.status().note.unwrap_or_default().contains("발송하지 않았습니다"));
         assert!(app.slack.settings().last_sent.is_none());
 
         post(&app, "/settings/slack", &[("op", "remove")], None).await;

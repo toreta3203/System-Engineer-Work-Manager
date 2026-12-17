@@ -358,7 +358,7 @@ impl Service {
             fs::read(path).with_context(|| format!("규칙 파일 읽기: {}", path.display()))?;
         if sha256_hex(&current) != expected_version {
             bail!(
-                "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어서 고쳐 주세요. (내 입력은 저장되지 않았습니다)"
+                "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어 수정하십시오. (입력하신 내용은 저장되지 않았습니다)"
             );
         }
         let backup = self.dir("rules-backups").join(format!(
@@ -611,10 +611,10 @@ impl Service {
         let r = (|| -> Result<()> {
             let saved = self
                 .plan(plan_id)
-                .context("미리보기를 찾을 수 없습니다. 새로 만들어 주세요.")?;
+                .context("미리보기를 찾을 수 없습니다. 미리보기를 다시 생성하십시오.")?;
             run.planned = saved.plan.count();
             let wanted: HashSet<String> = sources.iter().map(|s| normalize(s)).collect();
-            ensure!(!wanted.is_empty(), "옮길 항목을 고르세요.");
+            ensure!(!wanted.is_empty(), "이동할 항목을 선택하십시오.");
             let rules = self.rules()?;
             let root = self.root()?;
             self.run_plan(&mut run, &rules, &root, &saved.plan, |e| {
@@ -699,7 +699,7 @@ impl Service {
         let r = (|| -> Result<()> {
             let saved = self
                 .latest_plan()
-                .context("미리보기가 없습니다. 새로 만들어 주세요.")?;
+                .context("미리보기가 없습니다. 미리보기를 다시 생성하십시오.")?;
             let entry = saved
                 .plan
                 .entries
@@ -708,7 +708,7 @@ impl Service {
                     matches!(e.action, Action::Move { .. } | Action::Review { .. })
                         && normalize(&e.source.to_string_lossy()) == normalize(source)
                 })
-                .context("승인 대기·검토함에 있는 항목만 지울 수 있습니다. 미리보기를 새로 만들어 주세요.")?;
+                .context("승인 대기·검토함에 있는 항목만 지울 수 있습니다. 미리보기를 다시 생성하십시오.")?;
             let rel = entry.source.clone();
             let root = self.root()?;
             let abs = validate_chain(&root, &rel)?;

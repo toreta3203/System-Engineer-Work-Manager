@@ -66,7 +66,7 @@ pub fn build(root: &Path, allow_download: bool) -> Result<Plan> {
         let folder = validate_chain(root, Path::new(scope))?;
         ensure!(
             folder.is_dir(),
-            "백업 폴더를 확인하세요: {}",
+            "백업 폴더를 확인하십시오: {}",
             folder.display()
         );
         visit(&folder, &mut |path, meta| {
@@ -192,7 +192,7 @@ pub fn check(root: &Path, source: &Path, destination: &Path, proof: &CleanupProo
                 && source
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("txt")),
-            "0바이트 일반 텍스트인지 다시 확인하세요."
+            "0바이트 일반 텍스트인지 다시 확인하십시오."
         ),
         CleanupProof::Duplicate { retained, sha256 } => {
             ensure!(

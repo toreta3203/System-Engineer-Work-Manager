@@ -502,7 +502,7 @@ pub fn search_results(app: &App, p: &SearchParams) -> Markup {
             }
         }
         @if hits.is_empty() {
-            p.muted { "결과가 없습니다. 검색어를 줄이거나 다른 말로 찾아보세요." }
+            p.muted { "검색 결과가 없습니다. 검색어를 줄이거나 다른 표현으로 검색하십시오." }
         }
         ul.hits {
             @for h in &hits {
@@ -542,7 +542,7 @@ fn search_help() -> Markup {
                 li { code { "tag:rhel" } " 태그로 좁히기" }
                 li { code { "kind:command" } " 명령어만 (doc, command)" }
                 li { code { "vendor:HPE" } " 문서 속성 값으로 좁히기 (고객사도 속성으로 넣으면 같은 방식)" }
-                li { "한 글자·두 글자 검색어도 됩니다 (조금 느릴 수 있어요)." }
+                li { "한 글자 또는 두 글자 검색어도 사용할 수 있습니다 (검색이 다소 느릴 수 있습니다)." }
             }
         }
     }
@@ -592,7 +592,7 @@ pub fn menu(app: &App) -> String {
 }
 
 pub fn not_found(app: &App) -> String {
-    layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인해 주세요." } a.btn href="/" { "대시보드로" } })
+    layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인하십시오." } a.btn href="/" { "대시보드로" } })
 }
 
 pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choice_msg: Option<&str>, ai_msg: Option<&str>) -> String {
@@ -654,7 +654,7 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
                         label.field {
                             span.label { "iCal 형식의 비공개 주소" }
                             input type="password" name="url" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" autocomplete="off" required;
-                            span.help { "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장돼요." }
+                            span.help { "구글 캘린더 → 설정 → 해당 캘린더 → 캘린더 통합 → 'iCal 형식의 비공개 주소'. 이 Mac mini에만 저장됩니다." }
                         }
                         div.actions { button.btn type="submit" { "저장하고 가져오기" } }
                     }
@@ -664,9 +664,9 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
                                 input type="hidden" name="id" value=(id); input type="hidden" name="op" value="fetch";
                                 button.btn.secondary type="submit" { "지금 가져오기" }
                             }
-                            form method="post" action="/settings/calendar" onsubmit="return confirm('캘린더 연결을 끊을까요? 저장된 주소를 지웁니다.')" {
+                            form method="post" action="/settings/calendar" onsubmit="return confirm('캘린더 연결을 해제하시겠습니까? 저장된 주소가 삭제됩니다.')" {
                                 input type="hidden" name="id" value=(id); input type="hidden" name="op" value="remove";
-                                button.btn.secondary type="submit" { "연결 끊기" }
+                                button.btn.secondary type="submit" { "연결 해제" }
                             }
                         }
                     }
@@ -785,35 +785,35 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
     let map = app.choices.snapshot();
     html! {
         h2.section #choices { "선택지 관리 (문서 작성)" }
-        p.muted { "문서를 쓸 때 칸에 글자를 치면 아래에 맞는 선택지가 걸러져 보여요. 목록에 없는 값도 그대로 쓸 수 있어요. \
-                   고객사·장비·태그는 캘린더·Excel·문서에 이미 있는 값도 함께 보여요 (여기에는 직접 더한 것만 나와요)." }
+        p.muted { "문서 작성 시 항목에 글자를 입력하면 일치하는 선택지가 아래에 표시됩니다. 목록에 없는 값도 직접 입력할 수 있습니다. \
+                   고객사, 장비, 태그는 캘린더·Excel·문서에 등록된 값도 함께 표시됩니다 (이 목록에는 직접 추가한 선택지만 표시됩니다)." }
         @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
         @for (key, label) in ewm_plugin_authoring::CHOICE_FIELDS {
             @let list = map.get(*key).cloned().unwrap_or_default();
             details.fgroup.choice-admin id=(format!("choice-{key}")) {
                 summary { span.fgroup-title { (label) } span.count { (list.len()) "개" } }
                 div.fgroup-body {
-                    @if list.is_empty() { p.muted { "직접 더한 선택지가 없어요." } }
+                    @if list.is_empty() { p.muted { "직접 추가한 선택지가 없습니다." } }
                     div.choice-list {
                         @for v in &list {
                             form.chip-form method="post" action="/settings/choices" {
                                 input type="hidden" name="op" value="remove";
                                 input type="hidden" name="field" value=(key);
                                 input type="hidden" name="value" value=(v);
-                                span.chip { (v) button.chip-x type="submit" title="빼기" aria-label=(format!("{v} 빼기")) { "×" } }
+                                span.chip { (v) button.chip-x type="submit" title="삭제" aria-label=(format!("{v} 삭제")) { "×" } }
                             }
                         }
                     }
                     form.inline-add method="post" action="/settings/choices" {
                         input type="hidden" name="op" value="add";
                         input type="hidden" name="field" value=(key);
-                        input type="text" name="value" placeholder="더할 선택지 (쉼표로 여러 개)" autocomplete="off" required;
-                        button.btn.secondary type="submit" { "더하기" }
+                        input type="text" name="value" placeholder="추가할 선택지 (쉼표로 구분하여 여러 개)" autocomplete="off" required;
+                        button.btn.secondary type="submit" { "추가" }
                     }
-                    form method="post" action="/settings/choices" onsubmit="return confirm('이 칸의 선택지를 기본값으로 되돌릴까요?')" {
+                    form method="post" action="/settings/choices" onsubmit="return confirm('이 항목의 선택지를 기본값으로 복원하시겠습니까?')" {
                         input type="hidden" name="op" value="reset";
                         input type="hidden" name="field" value=(key);
-                        button.linkish type="submit" { "기본값으로 되돌리기" }
+                        button.linkish type="submit" { "기본값으로 복원" }
                     }
                 }
             }
@@ -837,7 +837,7 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
                     @else { span.muted { "주소 없음" } }
                 }
                 dt { "보내는 때" } dd { (if s.daily { "매일" } else { "평일(월~금)" }) " " (s.time_str()) " (한국 시간)" }
-                dt { "지금 안 끝난 할 일" } dd { (open) "개" @if open == 0 { span.muted { " (0개면 보내지 않아요)" } } }
+                dt { "지금 안 끝난 할 일" } dd { (open) "개" @if open == 0 { span.muted { " (0건이면 발송하지 않습니다)" } } }
                 dt { "마지막으로 보냄" } dd { @match s.last_sent { Some(t) => (relative_time(t, now)), None => "아직 없음" } }
                 @if let Some(n) = &st.note { dt { "최근 결과" } dd { (n) } }
                 @if let Some(e) = &st.error { dt { "오류" } dd.bad { (e) } }
@@ -847,7 +847,7 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
                 label.field {
                     span.label { "Slack Incoming Webhook 주소" }
                     input type="password" name="url" placeholder="https://hooks.slack.com/services/…" autocomplete="off" required;
-                    span.help { "Slack → 앱 'Incoming Webhooks' → 채널을 고르고 만든 웹후크 주소. 이 Mac mini에만 저장돼요." }
+                    span.help { "Slack → 앱 'Incoming Webhooks' → 채널을 선택하여 생성한 웹후크 주소. 이 Mac mini에만 저장됩니다." }
                 }
                 div.actions { button.btn type="submit" { "주소 저장" } }
             }
@@ -867,7 +867,7 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
                 label.field {
                     span.label { "메시지 속 링크 주소" }
                     input type="text" name="link" value=(s.link) placeholder="https://<기기 이름>.ts.net" autocomplete="off";
-                    span.help { "메시지 끝의 'EWM 할 일 열기' 링크. 비우면 링크를 넣지 않아요." }
+                    span.help { "메시지 끝의 'EWM 할 일 열기' 링크. 비워 두면 링크를 포함하지 않습니다." }
                 }
                 div.actions { button.btn.secondary type="submit" { "시각 저장" } }
             }
@@ -877,9 +877,9 @@ fn slack_section(app: &App, msg: Option<&str>, now: i64) -> Markup {
                         input type="hidden" name="op" value="test";
                         button.btn.secondary type="submit" { "테스트 보내기" }
                     }
-                    form method="post" action="/settings/slack" onsubmit="return confirm('Slack 연결을 끊을까요? 저장된 웹후크 주소를 지웁니다.')" {
+                    form method="post" action="/settings/slack" onsubmit="return confirm('Slack 연결을 해제하시겠습니까? 저장된 웹후크 주소가 삭제됩니다.')" {
                         input type="hidden" name="op" value="remove";
-                        button.btn.secondary type="submit" { "연결 끊기" }
+                        button.btn.secondary type="submit" { "연결 해제" }
                     }
                 }
             }

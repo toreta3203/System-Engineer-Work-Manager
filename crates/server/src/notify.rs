@@ -106,10 +106,10 @@ pub fn is_due(s: &Settings, now: i64) -> bool {
 
 pub fn validate_url(u: &str) -> Result<(), String> {
     if !u.starts_with(HOOK_PREFIX) {
-        return Err("https://hooks.slack.com/ 으로 시작하는 Slack Incoming Webhook 주소만 넣을 수 있어요.".into());
+        return Err("https://hooks.slack.com/ 으로 시작하는 Slack Incoming Webhook 주소만 입력할 수 있습니다.".into());
     }
     if u.contains(char::is_whitespace) || u.len() > 300 || u.len() <= HOOK_PREFIX.len() {
-        return Err("주소 형식이 맞지 않아요.".into());
+        return Err("주소 형식이 올바르지 않습니다.".into());
     }
     Ok(())
 }
@@ -275,13 +275,13 @@ impl Slack {
         let mut st = Status { last_try: Some(now), ..Default::default() };
         match build_message(&open, today, &s.link) {
             None => {
-                st.note = Some("안 끝난 할 일이 없어 보내지 않았어요".into());
+                st.note = Some("미완료 할 일이 없어 발송하지 않았습니다".into());
                 s.last_date = ymd(today);
             }
             Some(msg) => match post(&url, &msg) {
                 Ok(()) => {
                     tracing::info!("Slack 알림 보냄: 할 일 {}개", open.len());
-                    st.note = Some(format!("할 일 {}개를 보냈어요", open.len()));
+                    st.note = Some(format!("할 일 {}건을 발송하였습니다", open.len()));
                     s.last_date = ymd(today);
                     s.last_sent = Some(now);
                 }
@@ -299,23 +299,23 @@ impl Slack {
 
     /// 설정 화면의 '테스트 보내기'. 할 일이 없어도 한 줄을 보낸다. 보낸 날짜 기록은 바꾸지 않는다.
     pub fn send_test(&self, q: &dyn Query, now: i64) -> Result<String, String> {
-        let url = self.url().ok_or("웹후크 주소가 없어요.")?;
+        let url = self.url().ok_or("웹후크 주소가 없습니다.")?;
         let s = self.settings();
         let (today, _, _) = local(now);
         let open = ewm_plugin_todo::open_todos(q).map_err(|e| e.to_string())?;
-        let body = build_message(&open, today, &s.link).unwrap_or_else(|| "안 끝난 할 일이 없어요.".into());
-        let msg = format!("[EWM 테스트] 알림은 {} {}에 와요.\n\n{body}", if s.daily { "매일" } else { "평일" }, s.time_str());
+        let body = build_message(&open, today, &s.link).unwrap_or_else(|| "미완료 할 일이 없습니다.".into());
+        let msg = format!("[EWM 테스트] 알림은 {} {}에 발송됩니다.\n\n{body}", if s.daily { "매일" } else { "평일" }, s.time_str());
         let r = post(&url, &msg);
         let mut st = self.status.lock().unwrap();
         st.last_try = Some(now);
         match &r {
             Ok(()) => {
                 st.error = None;
-                st.note = Some("테스트를 보냈어요".into());
+                st.note = Some("테스트 메시지를 발송하였습니다".into());
             }
             Err(e) => st.error = Some(e.clone()),
         }
-        r.map(|_| "테스트를 보냈어요. Slack을 확인해 주세요.".into())
+        r.map(|_| "테스트 메시지를 발송하였습니다. Slack을 확인하십시오.".into())
     }
 }
 
@@ -328,8 +328,8 @@ fn post(url: &str, text: &str) -> Result<(), String> {
         Err(ureq::Error::Status(code, resp)) => {
             let reason: String = resp.into_string().unwrap_or_default().chars().take(80).collect();
             Err(match code {
-                403 | 404 | 410 => format!("Slack이 {code}({reason})로 거절했어요. 웹후크가 지워졌거나 주소가 틀렸을 수 있어요."),
-                _ => format!("Slack이 {code}({reason})로 응답했어요."),
+                403 | 404 | 410 => format!("Slack이 {code}({reason})로 거절하였습니다. 웹후크가 삭제되었거나 주소가 올바르지 않을 수 있습니다."),
+                _ => format!("Slack이 {code}({reason})로 응답하였습니다."),
             })
         }
         Err(ureq::Error::Transport(t)) => Err(format!("연결 실패 ({:?})", t.kind())),

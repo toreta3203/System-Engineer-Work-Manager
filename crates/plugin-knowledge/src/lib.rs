@@ -204,7 +204,7 @@ impl PageProvider for DocPage {
         if let Some(url) = doc.fields.get("open_url") {
             actions.push(("Obsidian에서 열기".to_string(), url.clone()));
         }
-        actions.push(("고치기".into(), format!("/a/doc-edit?uid={}", url_encode(&doc.uid))));
+        actions.push(("수정".into(), format!("/a/doc-edit?uid={}", url_encode(&doc.uid))));
         actions.push(("목록으로".into(), "/p/docs".into()));
         blocks.push(Block::Actions(actions));
 
@@ -285,7 +285,7 @@ impl PageProvider for CommandsPage {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
         let tag = params.get("tag").map(String::as_str).unwrap_or("");
         let mut blocks = vec![Block::Text(
-            "문서 안의 코드 블록을 모았습니다. 검색은 통합 검색의 명령어 탭에서 할 수 있어요.".into(),
+            "문서 안의 코드 블록을 모았습니다. 통합 검색의 '명령어' 탭에서 검색할 수 있습니다.".into(),
         )];
         blocks.push(Block::Actions(vec![("명령어 검색".into(), "/search?kind=command".into())]));
         let tags = q.tags("command")?;
@@ -372,7 +372,7 @@ impl DashboardCardProvider for RecentDocsCard {
         Ok(Card {
             title: "최근 바뀐 문서".into(),
             content: if items.is_empty() {
-                CardContent::Text("아직 색인된 문서가 없습니다. 설정에서 원본 폴더를 확인하세요.".into())
+                CardContent::Text("아직 색인된 문서가 없습니다. 설정에서 원본 폴더를 확인하십시오.".into())
             } else {
                 CardContent::List(items)
             },

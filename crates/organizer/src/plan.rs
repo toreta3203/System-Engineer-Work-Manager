@@ -393,7 +393,7 @@ pub fn apply(
         }
         if let Err(err) = journal.execute(&entry.source, destination, stamp.clone(), proof.clone()) {
             if !journal.pending()?.is_empty() {
-                return Err(err).context("중단된 이동은 복구를 먼저 실행하세요");
+                return Err(err).context("중단된 이동은 복구를 먼저 실행하십시오");
             }
             report.failed.push(line(&entry.source, destination, format!("{err:#}")));
             continue;

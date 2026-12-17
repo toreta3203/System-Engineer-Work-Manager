@@ -30,7 +30,7 @@ impl Choices {
                         }
                     }
                 }
-                Err(e) => tracing::warn!("선택지 파일을 읽지 못했어요 (기본값 사용): {e}"),
+                Err(e) => tracing::warn!("선택지 파일을 읽지 못하였습니다 (기본값 사용): {e}"),
             }
         }
         Self { path, map: RwLock::new(map) }
@@ -51,7 +51,7 @@ impl Choices {
     }
 
     fn check_field(field: &str) -> Result<&'static str, String> {
-        CHOICE_FIELDS.iter().find(|(k, _)| *k == field).map(|(_, l)| *l).ok_or_else(|| "알 수 없는 칸이에요.".to_string())
+        CHOICE_FIELDS.iter().find(|(k, _)| *k == field).map(|(_, l)| *l).ok_or_else(|| "알 수 없는 항목입니다.".to_string())
     }
 
     /// 선택지 더하기. 쉼표로 여러 개를 한 번에 넣을 수 있다.
@@ -66,24 +66,24 @@ impl Choices {
                 continue;
             }
             if v.chars().count() > MAX_LEN || v.chars().any(char::is_control) {
-                return Err(format!("선택지는 {MAX_LEN}자까지예요."));
+                return Err(format!("선택지는 {MAX_LEN}자 이내로 입력하십시오."));
             }
             if list.iter().any(|o| o.eq_ignore_ascii_case(&v)) {
                 continue;
             }
             if list.len() >= MAX_PER_FIELD {
-                return Err(format!("한 칸에 {MAX_PER_FIELD}개까지 넣을 수 있어요."));
+                return Err(format!("한 항목에 최대 {MAX_PER_FIELD}개까지 등록할 수 있습니다."));
             }
             list.push(v.clone());
             added.push(v);
         }
         if added.is_empty() {
-            return Ok(format!("{label}: 새로 더할 선택지가 없어요 (이미 있거나 비어 있음)"));
+            return Ok(format!("{label}: 추가할 새 선택지가 없습니다 (이미 등록되었거나 비어 있음)"));
         }
         let snapshot = map.clone();
         drop(map);
         self.save(&snapshot)?;
-        Ok(format!("{label}에 '{}'을(를) 더했어요", added.join(", ")))
+        Ok(format!("{label}에 '{}'을(를) 추가하였습니다", added.join(", ")))
     }
 
     pub fn remove(&self, field: &str, value: &str) -> Result<String, String> {
@@ -93,12 +93,12 @@ impl Choices {
         let before = list.len();
         list.retain(|o| o != value);
         if list.len() == before {
-            return Ok(format!("{label}에 '{value}' 선택지가 없어요"));
+            return Ok(format!("{label}에 '{value}' 선택지가 없습니다"));
         }
         let snapshot = map.clone();
         drop(map);
         self.save(&snapshot)?;
-        Ok(format!("{label}에서 '{value}'을(를) 뺐어요"))
+        Ok(format!("{label}에서 '{value}'을(를) 삭제하였습니다"))
     }
 
     /// 칸을 기본 선택지로 되돌린다.
@@ -109,7 +109,7 @@ impl Choices {
         let snapshot = map.clone();
         drop(map);
         self.save(&snapshot)?;
-        Ok(format!("{label} 선택지를 기본값으로 되돌렸어요"))
+        Ok(format!("{label} 선택지를 기본값으로 복원하였습니다"))
     }
 }
 

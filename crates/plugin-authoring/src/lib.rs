@@ -22,13 +22,13 @@ pub const DEFAULT_PROPERTIES: &[(&str, &str)] =
 
 /// 본문 섹션 (이름, 안내, 고정 폭 글꼴 여부, 줄 수)
 pub const SECTIONS: &[(&str, &str, bool, u32)] = &[
-    ("개요", "무엇을, 왜 하는지 한두 줄", false, 3),
-    ("사전 조건", "필요한 계정·파일·USB·네트워크, 백업 여부", false, 5),
-    ("작업 절차", "1. 단계별로 적기\n\n```bash\n명령어는 이렇게 감싸기\n```", true, 12),
-    ("확인 방법", "정상 동작을 판단하는 명령과 기대 결과", true, 8),
-    ("롤백", "실패했을 때 되돌리는 방법", true, 6),
-    ("문제와 해결", "겪었던 오류와 조치 (장애 이력과 연결)", false, 5),
-    ("참고", "관련 문서 [[링크]], 벤더 문서", false, 3),
+    ("개요", "작업 대상과 목적을 1~2문장으로 기술합니다.", false, 3),
+    ("사전 조건", "작업에 필요한 계정, 파일, 매체(USB 등), 네트워크 조건과 사전 백업 여부를 기재합니다.", false, 5),
+    ("작업 절차", "작업 순서를 번호 목록으로 기술합니다.\n\n```bash\n명령어는 코드 블록으로 작성합니다\n```", true, 12),
+    ("확인 방법", "정상 동작 여부를 판단하는 명령과 기대 결과를 기재합니다.", true, 8),
+    ("롤백", "작업 실패 시 원상 복구하는 절차를 기술합니다.", true, 6),
+    ("문제와 해결", "작업 중 발생한 오류와 조치 내용을 기재합니다. 관련 장애 이력이 있으면 연결합니다.", false, 5),
+    ("참고", "관련 문서 [[링크]]와 제조사(벤더) 문서를 기재합니다.", false, 3),
 ];
 
 /// 선택지를 고를 수 있는 칸 (키, 화면 이름). 설정 '선택지 관리'에서 칸별로 더하고 뺀다.
@@ -214,31 +214,31 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
         fields.push(
             FormField::new("folder", "폴더", FieldKind::Suggest(folders))
                 .value(get("folder"))
-                .help("목록에서 고르거나 새 폴더 이름을 적으면 만들어져요. 비우면 최상위.")
+                .help("목록에서 선택하거나 새 폴더 이름을 입력하십시오. 입력한 폴더가 없으면 새로 생성되며, 비워 두면 최상위에 저장됩니다.")
                 .placeholder("예: Linux/RHEL"),
         );
-        fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름으로도 쓰여요."));
+        fields.push(FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름으로도 사용됩니다."));
     } else {
         fields.push(
-            FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름은 그대로 두고 문서 속 제목만 바뀌어요."),
+            FormField::new("title", "제목", FieldKind::Text).value(get("title")).required().help("파일 이름은 유지되며 문서 내 제목만 변경됩니다."),
         );
     }
     fields.push(
         FormField::new("category", "분류", field_kind(&opts, "category"))
             .value(get("category"))
-            .placeholder("눌러서 고르거나 직접 입력"),
+            .placeholder("선택하거나 직접 입력하십시오"),
     );
-    fields.push(group("속성", false).help("작성일·수정일은 저장할 때 자동으로 넣어요. 선택지는 설정 → 선택지 관리에서 더하고 뺄 수 있어요."));
+    fields.push(group("속성", false).help("작성일과 수정일은 저장 시 자동으로 입력됩니다. 선택지는 설정 → '선택지 관리'에서 추가하거나 삭제할 수 있습니다."));
     for (k, label) in properties(src) {
         let name = format!("prop_{k}");
         let mut f = FormField::new(&name, &label, field_kind(&opts, &k)).value(get(&name));
         if k == "os" {
-            f = f.placeholder("예: rhel 을 치면 RHEL 버전이 보여요");
+            f = f.placeholder("예: 'rhel'을 입력하면 RHEL 버전 목록이 표시됩니다");
         }
         fields.push(f);
     }
     fields.push(
-        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 여러 개. 예: linux, rhel, patch"),
+        FormField::new("tags", "태그", field_kind(&opts, "tags")).value(get("tags")).placeholder("쉼표로 구분하여 여러 개 입력합니다. 예: linux, rhel, patch"),
     );
     fields
 }
@@ -725,7 +725,7 @@ impl DocNew {
         let Some(src) = doc_source(ctx.writer) else {
             return Ok(PageView {
                 title: "새 기술 문서".into(),
-                blocks: vec![notice("critical", "설정에 Obsidian 원본이 없어 문서를 쓸 수 없습니다.")],
+                blocks: vec![notice("critical", "설정에 Obsidian 원본이 없어 문서를 작성할 수 없습니다.")],
             });
         };
         let mut blocks: Vec<Block> = msg.into_iter().collect();
@@ -747,7 +747,7 @@ impl ActionProvider for DocNew {
         let title = get("title").trim().to_string();
         let name = safe_file_name(&title);
         if name.is_empty() {
-            return Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", "제목을 입력해 주세요.")))?));
+            return Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", "제목을 입력하십시오.")))?));
         }
         let folder = clean_folder(&get("folder"));
         let rel = if folder.is_empty() { format!("{name}.md") } else { format!("{folder}/{name}.md") };
@@ -786,9 +786,9 @@ impl ActionProvider for DocNew {
             Err(WriteError::AlreadyExists(_)) => Ok(ActionResult::Page(self.page(
                 ctx,
                 form,
-                Some(notice("warning", format!("'{rel}' 파일이 이미 있어요. 제목이나 폴더를 바꿔 주세요."))),
+                Some(notice("warning", format!("'{rel}' 파일이 이미 존재합니다. 제목 또는 폴더를 변경하십시오."))),
             )?)),
-            Err(e) => Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", format!("저장하지 못했어요: {e}"))))?)),
+            Err(e) => Ok(ActionResult::Page(self.page(ctx, form, Some(notice("critical", format!("저장하지 못하였습니다: {e}"))))?)),
         }
     }
 }
@@ -809,17 +809,17 @@ impl DocEdit {
             fields: vec![
                 FormField::new("uid", "", FieldKind::Hidden).value(uid),
                 FormField::new("version", "", FieldKind::Hidden).value(&version.0),
-                FormField::new("content", "문서 전체 (Properties 포함)", FieldKind::Code(28))
+                FormField::new("content", "문서 전체 (속성 포함)", FieldKind::Code(28))
                     .value(content)
-                    .help("저장하면 고치기 전 내용은 Mac mini에 백업돼요."),
+                    .help("저장 시 수정 전 내용은 Mac mini에 백업됩니다."),
                 ai_button(),
             ],
             submit: "저장".into(),
             cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
         }));
         pre.extend(post);
-        pre.push(Block::Actions(vec![("섹션별로 고치기".into(), edit_url(uid, false))]));
-        PageView { title: format!("고치기: {title}"), blocks: pre }
+        pre.push(Block::Actions(vec![("섹션별로 수정".into(), edit_url(uid, false))]));
+        PageView { title: format!("문서 수정: {title}"), blocks: pre }
     }
 
     /// `##` 섹션을 토글로 나눈 화면.
@@ -864,17 +864,17 @@ impl DocEdit {
                 continue;
             }
             let h = section_heading(t);
-            fields.push(group(&format!("{h} (문서에 없음)"), false).help("내용을 적으면 문서 끝에 이 섹션이 붙어요."));
+            fields.push(group(&format!("{h} (문서에 없는 섹션)"), false).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
             fields.push(FormField::new(&format!("ah_{added}"), "", FieldKind::Hidden).value(&h));
             fields.push(section_field(&format!("a_{added}"), Some(t), pick(&format!("a_{added}"), String::new())));
             added += 1;
         }
         fields.push(FormField::new("na", "", FieldKind::Hidden).value(added.to_string()));
-        fields.push(group("기타 (첫 섹션 앞 내용)", false).help("# 제목과 첫 ## 섹션 사이의 내용이에요. 양식에 없는 내용도 여기서 그대로 지켜져요."));
+        fields.push(group("기타 (첫 섹션 앞 내용)", false).help("문서 제목(#)과 첫 번째 섹션(##) 사이의 내용입니다. 양식에 없는 내용도 이곳에서 그대로 보존됩니다."));
         fields.push(section_field("pre", None, pick("pre", parts.pre.clone())));
         fields.push(ai_button());
         Ok(PageView {
-            title: format!("고치기: {title}"),
+            title: format!("문서 수정: {title}"),
             blocks: msg.into_iter().chain([
                 Block::Form(Form {
                     action: "/a/doc-edit".into(),
@@ -882,8 +882,8 @@ impl DocEdit {
                     submit: "바로 저장".into(),
                     cancel: Some(format!("/p/doc?uid={}", url_encode(uid))),
                 }),
-                Block::Text("고치지 않은 섹션은 글자 하나 바뀌지 않아요. 저장하면 고치기 전 내용은 Mac mini에 백업돼요.".into()),
-                Block::Actions(vec![("문서 전체를 한 칸에서 고치기".into(), edit_url(uid, true))]),
+                Block::Text("수정하지 않은 섹션은 원문 그대로 유지됩니다. 저장 시 수정 전 내용은 Mac mini에 백업됩니다.".into()),
+                Block::Actions(vec![("문서 전체를 한 번에 수정".into(), edit_url(uid, true))]),
             ]).collect(),
         })
     }
@@ -914,7 +914,7 @@ impl ActionProvider for DocEdit {
     fn render(&self, ctx: &ActionCtx, params: &Params) -> Result<PageView, QueryError> {
         let uid = params.get("uid").cloned().unwrap_or_default();
         let Some(rec) = locate(ctx, &uid)? else {
-            return Ok(PageView { title: "문서를 찾을 수 없음".into(), blocks: vec![notice("critical", "고칠 문서를 찾을 수 없어요.")] });
+            return Ok(PageView { title: "문서를 찾을 수 없음".into(), blocks: vec![notice("critical", "수정할 문서를 찾을 수 없습니다.")] });
         };
         let (data, version) = ctx.writer.read(&rec.source.source_id, &rec.source.path).map_err(err)?;
         let text = String::from_utf8_lossy(&data);
@@ -930,7 +930,7 @@ impl ActionProvider for DocEdit {
         let Some(rec) = locate(ctx, &uid)? else {
             return Ok(ActionResult::Page(PageView {
                 title: "문서를 찾을 수 없음".into(),
-                blocks: vec![notice("critical", "원본에서 지워졌거나 이름이 바뀌었어요. 저장하지 않았어요.")],
+                blocks: vec![notice("critical", "원본에서 삭제되었거나 이름이 변경되었습니다. 저장하지 않았습니다.")],
             }));
         };
         let (sid, path) = (&rec.source.source_id, &rec.source.path);
@@ -938,13 +938,13 @@ impl ActionProvider for DocEdit {
         let conflict_msg = || {
             notice(
                 "warning",
-                "편집하는 사이 다른 곳(다른 PC나 Obsidian)에서 이 문서가 바뀌었어요. 저장하지 않았어요. \
-                 아래 '지금 원본'을 참고해 내용을 합친 뒤 다시 저장하세요.",
+                "편집하는 동안 다른 곳(다른 PC 또는 Obsidian)에서 이 문서가 변경되어 저장하지 않았습니다. \
+                 아래 '현재 원본'을 참고하여 내용을 병합한 후 다시 저장하십시오.",
             )
         };
         let current_block = |data: &[u8], mine: &str| {
             let fence = "`".repeat(mine.matches("```").count().max(1) + 3);
-            vec![Block::Heading("지금 원본".into()), Block::Markdown(format!("{fence}markdown\n{}\n{fence}", String::from_utf8_lossy(data)))]
+            vec![Block::Heading("현재 원본".into()), Block::Markdown(format!("{fence}markdown\n{}\n{fence}", String::from_utf8_lossy(data)))]
         };
 
         let step = form.get(STEP).map(String::as_str).unwrap_or("");
@@ -1026,7 +1026,7 @@ impl ActionProvider for DocEdit {
                 &uid,
                 &version,
                 &content,
-                vec![notice("critical", format!("저장하지 못했어요: {e}"))],
+                vec![notice("critical", format!("저장하지 못하였습니다: {e}"))],
                 vec![],
             ))),
         }
@@ -1066,7 +1066,7 @@ impl DashboardCardProvider for QuickWriteCard {
             title: "빠른 작성".into(),
             content: CardContent::List(vec![Item {
                 title: "새 기술 문서".into(),
-                subtitle: Some("Obsidian vault에 저장".into()),
+                subtitle: Some("Obsidian 보관함에 저장".into()),
                 href: Some("/a/doc-new".into()),
                 badge: None,
             }]),

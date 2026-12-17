@@ -21,7 +21,7 @@ pub const KIND: &str = "todo";
 pub const ADAPTER: &str = "todo";
 /// 할 일을 적는 파일 (원본 폴더 안)
 pub const FILE: &str = "할일.md";
-const NEW_FILE_HEAD: &str = "# 할 일\n\nEWM(업무 관리)에서 추가·완료한 할 일이에요. Obsidian Tasks 형식이라 Obsidian에서도 체크할 수 있어요.\n\n";
+const NEW_FILE_HEAD: &str = "# 할 일\n\nEWM(업무 관리)에서 추가하고 완료한 할 일입니다. Obsidian Tasks 형식이므로 Obsidian에서도 완료 처리할 수 있습니다.\n\n";
 const CARD_MAX: usize = 8;
 
 impl Plugin for TodoPlugin {
@@ -224,7 +224,7 @@ pub fn toggle_task_detail(content: &str, line_no: usize, key: &str, today: &str)
         let found: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| matches(l)).map(|(i, _)| i).collect();
         match found.as_slice() {
             [i] => *i,
-            _ => return Err("그사이 할일.md 가 바뀌어서 그 줄을 찾지 못했어요. 목록을 새로 고친 뒤 다시 눌러 주세요.".into()),
+            _ => return Err("그사이 할일.md 가 변경되어 해당 항목을 찾지 못하였습니다. 목록을 새로 고친 후 다시 시도하십시오.".into()),
         }
     };
     let line = &lines[idx];
@@ -238,7 +238,7 @@ pub fn toggle_task_detail(content: &str, line_no: usize, key: &str, today: &str)
     let indent_len = body.len() - body.trim_start().len();
     let (indent, rest) = body.split_at(indent_len);
     let (bullet, rest) = rest.split_at(2); // "- " 또는 "* "
-    let (done, _) = checkbox(body).ok_or("할 일 줄이 아니에요")?;
+    let (done, _) = checkbox(body).ok_or("할 일 항목이 아닙니다")?;
     let rest = &rest[3..]; // "[ ]" / "[x]"
     let new = if done {
         // 완료 취소: ✅ 날짜 지우기
@@ -261,8 +261,8 @@ pub fn toggle_task_detail(content: &str, line_no: usize, key: &str, today: &str)
     } else {
         format!("{indent}{bullet}[x]{} ✅ {today}", rest.trim_end())
     };
-    let before = parse_task(idx, body).ok_or("할 일 줄이 아니에요")?;
-    let after = parse_task(idx, &new).ok_or("할 일 줄이 아니에요")?;
+    let before = parse_task(idx, body).ok_or("할 일 항목이 아닙니다")?;
+    let after = parse_task(idx, &new).ok_or("할 일 항목이 아닙니다")?;
     lines[idx] = format!("{new}{nl}");
     Ok(Toggled { content: lines.concat(), before, after })
 }
@@ -403,12 +403,12 @@ impl PageProvider for LogPage {
         };
         if let Some(uid) = params.get("uid") {
             let Some(rec) = q.get(uid)? else {
-                return Ok(PageView { title: "완료 기록".into(), blocks: vec![tabs(true), notice("warning", "그 날짜의 기록이 없어요.")] });
+                return Ok(PageView { title: "완료 기록".into(), blocks: vec![tabs(true), notice("warning", "해당 날짜의 기록이 없습니다.")] });
             };
             let full: Vec<Item> = log_items(&rec, today_days());
             let mut blocks = vec![tabs(true), Block::Heading(rec.title.clone())];
             if full.is_empty() {
-                blocks.push(Block::Text("이 날 완료한 일이 없어요.".into()));
+                blocks.push(Block::Text("이 날짜에 완료한 일이 없습니다.".into()));
             } else {
                 blocks.push(Block::Items(full));
             }
@@ -432,11 +432,11 @@ impl PageProvider for LogPage {
             .collect();
         let mut blocks = vec![tabs(true)];
         if items.is_empty() {
-            blocks.push(Block::Text("아직 완료 기록이 없어요. 할 일을 체크하면 그날 날짜로 기록돼요.".into()));
+            blocks.push(Block::Text("완료 기록이 아직 없습니다. 할 일을 완료 처리하면 해당 날짜로 기록됩니다.".into()));
         } else {
             blocks.push(Block::Items(items));
         }
-        blocks.push(Block::Text(format!("완료한 할 일은 할 일 폴더의 '{LOG_DIR}/날짜.md' 문서에 날짜별로 남아요.")));
+        blocks.push(Block::Text(format!("완료한 할 일은 할 일 폴더의 '{LOG_DIR}/날짜.md' 문서에 날짜별로 기록됩니다.")));
         Ok(PageView { title: "완료 기록".into(), blocks })
     }
 }
@@ -487,7 +487,7 @@ fn edit_log(w: &dyn SourceWriter, sid: &str, date: &str, f: &dyn Fn(&str) -> Opt
             Err(e) => return Err(write_err(e)),
         }
     }
-    Err("완료 기록 문서가 계속 바뀌어서 쓰지 못했어요.".into())
+    Err("완료 기록 문서가 계속 변경되어 기록하지 못하였습니다.".into())
 }
 
 /// Obsidian에서 직접 체크한 할 일도 완료 기록에 남긴다 (색인 주기마다 부름).
@@ -720,7 +720,7 @@ impl DashboardCardProvider for TodoCard {
                     hidden: vec![("back".into(), "/".into())],
                 }),
                 items,
-                empty: "남은 할 일이 없어요.".into(),
+                empty: "남은 할 일이 없습니다.".into(),
             }),
             href: Some("/p/todo".into()),
             tone: (overdue > 0).then(|| "warning".into()),
@@ -754,7 +754,7 @@ fn add_form(q: &dyn Query, values: &Params, back: &str) -> Form {
             FormField::new("due", "마감일", FieldKind::Date).value(v("due")),
             FormField::new("customer", "고객사", FieldKind::Suggest(customer_options(q)))
                 .value(v("customer"))
-                .help("고르거나 직접 입력. #태그로 저장돼 검색에서 고객사로 찾을 수 있어요."),
+                .help("선택하거나 직접 입력하십시오. #태그로 저장되어 검색에서 고객사로 찾을 수 있습니다."),
             FormField::new("back", "", FieldKind::Hidden).value(back),
         ],
         submit: "추가".into(),
@@ -816,16 +816,16 @@ impl PageProvider for TodoPage {
             if show == "all" {
                 blocks.push(Block::Heading(format!("할 일 {}", open.len())));
             }
-            blocks.push(list(&open, "남은 할 일이 없어요."));
+            blocks.push(list(&open, "남은 할 일이 없습니다."));
         }
         if show != "open" {
             if show == "all" {
                 blocks.push(Block::Heading(format!("완료 {}", done.len())));
             }
-            blocks.push(list(&done, "완료한 할 일이 없어요."));
+            blocks.push(list(&done, "완료한 할 일이 없습니다."));
         }
         blocks.push(Block::Text(format!(
-            "할 일은 원본 폴더의 {FILE} 에 Obsidian Tasks 형식(- [ ] 내용 📅 날짜 #고객사)으로 저장돼요. 체크하면 완료, 완료 목록에서 다시 누르면 완료 취소예요."
+            "할 일은 원본 폴더의 {FILE} 에 Obsidian Tasks 형식(- [ ] 내용 📅 날짜 #고객사)으로 저장됩니다. 체크하면 완료 처리되며, 완료 목록에서 다시 누르면 완료가 취소됩니다."
         )));
         Ok(PageView { title: "할 일".into(), blocks })
     }
@@ -856,15 +856,15 @@ fn no_source_page() -> PageView {
         title: "할 일".into(),
         blocks: vec![notice(
             "critical",
-            "설정 파일에 할 일 원본이 없어요. config.toml 에 [[sources]] id = \"todo\", adapter = \"todo\", path = \"~/ewm/data/todo\" 를 넣어 주세요.",
+            "설정 파일에 할 일 원본이 없습니다. config.toml 에 [[sources]] id = \"todo\", adapter = \"todo\", path = \"~/ewm/data/todo\" 를 추가하십시오.",
         )],
     }
 }
 
 fn write_err(e: WriteError) -> String {
     match e {
-        WriteError::Conflict(_) => "그사이 다른 곳에서 할일.md 가 바뀌었어요. 다시 시도해 주세요.".into(),
-        WriteError::Locked(_) => "다른 곳에서 할일.md 를 열고 있어요.".into(),
+        WriteError::Conflict(_) => "그사이 다른 곳에서 할일.md 가 변경되었습니다. 다시 시도하십시오.".into(),
+        WriteError::Locked(_) => "다른 곳에서 할일.md 를 사용 중입니다.".into(),
         e => e.to_string(),
     }
 }
@@ -906,14 +906,14 @@ impl ActionProvider for TodoAdd {
         // 줄 앞에 체크 상자 표시를 직접 쓴 경우 떼어 낸다
         let text = text.trim_start_matches("- [ ]").trim_start_matches("- [x]").trim().to_string();
         if text.is_empty() {
-            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "할 일을 적어 주세요.")))));
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "할 일을 입력하십시오.")))));
         }
         if text.chars().count() > 300 {
-            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "300자 안으로 적어 주세요.")))));
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "300자 이내로 입력하십시오.")))));
         }
         let due = form.get("due").map(|d| d.trim()).filter(|d| !d.is_empty());
         if due.is_some_and(|d| !is_date(d)) {
-            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "마감일은 YYYY-MM-DD 형식이에요.")))));
+            return Ok(ActionResult::Page(Self::page(ctx, form, Some(notice("warning", "마감일은 YYYY-MM-DD 형식으로 입력하십시오.")))));
         }
         let customer = form.get("customer").map(|c| c.trim()).filter(|c| !c.is_empty());
         let line = format_task(&text, due, customer);
@@ -936,7 +936,7 @@ impl ActionProvider for TodoToggle {
         Ok(PageView {
             title: "할 일".into(),
             blocks: vec![
-                notice("warning", "체크는 할 일 목록에서 눌러 주세요."),
+                notice("warning", "완료 처리는 할 일 목록에서 하십시오."),
                 Block::Actions(vec![("할 일 목록".into(), "/p/todo".into())]),
             ],
         })
@@ -954,12 +954,12 @@ impl ActionProvider for TodoToggle {
         let path = form.get("path").cloned().unwrap_or_default();
         let line: usize = match form.get("line").and_then(|l| l.parse().ok()) {
             Some(l) => l,
-            None => return fail("어느 할 일인지 알 수 없어요.".into()),
+            None => return fail("대상 할 일을 확인할 수 없습니다.".into()),
         };
         let key = form.get("key").cloned().unwrap_or_default();
         let (content, version) = match load(ctx.writer, &sid, &path) {
             Ok((c, Some(v))) => (c, v),
-            Ok((_, None)) => return fail("할일.md 파일이 없어요.".into()),
+            Ok((_, None)) => return fail("할일.md 파일이 없습니다.".into()),
             Err(e) => return fail(e),
         };
         let today = today();
@@ -981,7 +981,7 @@ impl ActionProvider for TodoToggle {
         };
         match r {
             Ok(_) => Ok(ActionResult::Saved { redirect: back }),
-            Err(e) => fail(format!("할 일은 저장했지만 완료 기록 문서를 쓰지 못했어요: {e}")),
+            Err(e) => fail(format!("할 일은 저장하였으나 완료 기록 문서를 작성하지 못하였습니다: {e}")),
         }
     }
 }

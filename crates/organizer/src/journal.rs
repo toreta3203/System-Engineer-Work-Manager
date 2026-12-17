@@ -39,13 +39,13 @@ impl Journal {
         }
         ensure!(
             !existing.canonicalize()?.starts_with(root),
-            "복구 기록은 OneDrive 바깥에 저장하세요."
+            "복구 기록은 OneDrive 바깥에 저장하십시오."
         );
         fs::create_dir_all(state_dir).context("로컬 상태 폴더 생성")?;
         let directory = state_dir.canonicalize()?;
         ensure!(
             !directory.starts_with(root),
-            "복구 기록은 OneDrive 바깥의 로컬 폴더에 저장하세요."
+            "복구 기록은 OneDrive 바깥의 로컬 폴더에 저장하십시오."
         );
         let lock = OpenOptions::new()
             .read(true)
@@ -174,7 +174,7 @@ impl Journal {
                 self.commit(pending)?;
             }
             (true, true) => bail!(
-                "원본과 목적지가 모두 존재합니다. 두 항목을 검토하세요: {} → {}",
+                "원본과 목적지가 모두 존재합니다. 두 항목을 검토하십시오: {} → {}",
                 from.display(),
                 to.display()
             ),

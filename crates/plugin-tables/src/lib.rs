@@ -310,7 +310,7 @@ impl PageProvider for ListPage {
         actions.push(("검색".into(), format!("/search?kind={}", def.kind)));
         let mut blocks = vec![Block::Actions(actions)];
         if is_calendar(&def.kind) {
-            blocks.push(Block::Text("구글 캘린더 일정을 10분마다 가져와 표시만 해요.".into()));
+            blocks.push(Block::Text("구글 캘린더 일정을 10분마다 가져와 표시합니다. (이 화면에서는 일정을 수정하지 않습니다)".into()));
         }
 
         let mut customers: BTreeMap<String, usize> = BTreeMap::new();
@@ -392,7 +392,7 @@ impl PageProvider for ListPage {
             blocks.push(Block::Heading(format!("다가오는 일정 {}개", up.len())));
             if up.is_empty() {
                 blocks.push(Block::Text(if past.is_empty() {
-                    "일정이 없어요. 구글 캘린더를 아직 연결하지 않았다면 설정에서 캘린더 주소를 넣어 주세요.".into()
+                    "등록된 일정이 없습니다. 구글 캘린더를 연결하지 않으셨다면 설정에서 캘린더 주소를 입력하십시오.".into()
                 } else {
                     "예정된 작업이 없습니다.".into()
                 }));
@@ -431,13 +431,13 @@ impl PageProvider for RowPage {
     fn render(&self, q: &dyn Query, params: &Params) -> Result<PageView, QueryError> {
         let uid = params.get("uid").cloned().unwrap_or_default();
         let Some(rec) = q.get(&uid)? else {
-            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "Excel에서 지워졌거나 ID가 바뀌었어요.")] });
+            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "Excel에서 삭제되었거나 ID가 변경되었습니다.")] });
         };
         let def = def_of(&rec.kind);
         let label = def.as_ref().map(|d| d.label.clone()).unwrap_or_else(|| rec.kind.clone());
         let mut actions = Vec::new();
         if !is_calendar(&rec.kind) {
-            actions.push(("고치기".to_string(), format!("/a/row-edit?uid={}", url_encode(&uid))));
+            actions.push(("수정".to_string(), format!("/a/row-edit?uid={}", url_encode(&uid))));
         }
         actions.push((format!("{label} 목록"), format!("/p/t-{}", rec.kind)));
         let mut blocks = vec![Block::Actions(actions)];
@@ -522,11 +522,11 @@ fn load_table(
 fn write_err_text(e: &WriteError, def: &TableDef) -> String {
     match e {
         WriteError::Locked(_) => format!(
-            "'{}' 파일이 지금 Excel에서 열려 있어요. Excel을 닫고 다시 저장해 주세요. 입력한 내용은 그대로 있어요.",
+            "'{}' 파일이 Excel에서 열려 있습니다. Excel을 닫은 후 다시 저장하십시오. 입력하신 내용은 그대로 유지됩니다.",
             def.file
         ),
-        WriteError::Conflict(_) => "저장하는 순간 다른 곳에서 파일이 바뀌었어요. 다시 저장해 주세요.".into(),
-        other => format!("저장하지 못했어요: {other}"),
+        WriteError::Conflict(_) => "저장하는 동안 다른 곳에서 파일이 변경되었습니다. 다시 저장하십시오.".into(),
+        other => format!("저장하지 못하였습니다: {other}"),
     }
 }
 
@@ -537,11 +537,11 @@ impl RowNew {
         let Some(src) = excel_source(ctx.writer) else {
             return Ok(PageView {
                 title: "추가".into(),
-                blocks: vec![notice("critical", "설정에 Excel 원본(adapter = \"excel\")이 없어 저장할 수 없어요.")],
+                blocks: vec![notice("critical", "설정에 Excel 원본(adapter = \"excel\")이 없어 저장할 수 없습니다.")],
             });
         };
         let Some(def) = defs_for(&src).into_iter().find(|d| d.kind == kind) else {
-            return Ok(PageView { title: "추가".into(), blocks: vec![notice("critical", "알 수 없는 표예요.")] });
+            return Ok(PageView { title: "추가".into(), blocks: vec![notice("critical", "알 수 없는 표입니다.")] });
         };
         let (bytes, version) = load_table(ctx.writer, &src, &def).map_err(QueryError)?;
         let table = xl::read_table(&bytes, &def.sheet).map_err(|e| QueryError(e.0))?;
@@ -557,7 +557,7 @@ impl RowNew {
         }
         let mut blocks: Vec<Block> = msg.into_iter().collect();
         if version.is_none() {
-            blocks.push(notice("ok", format!("첫 저장 때 '{}' 파일을 임시 양식으로 만들어요.", def.file)));
+            blocks.push(notice("ok", format!("첫 저장 때 '{}' 파일을 임시 양식으로 생성합니다.", def.file)));
         }
         blocks.push(Block::Form(Form {
             action: "/a/row-new".into(),
@@ -586,7 +586,7 @@ impl ActionProvider for RowNew {
             .filter_map(|(k, v)| k.strip_prefix("c_").map(|h| (h.to_string(), v.trim().to_string())))
             .collect();
         if values.values().all(|v| v.is_empty()) {
-            return Ok(ActionResult::Page(self.page(ctx, &kind, form, Some(notice("warning", "입력한 내용이 없어요.")))?));
+            return Ok(ActionResult::Page(self.page(ctx, &kind, form, Some(notice("warning", "입력된 내용이 없습니다.")))?));
         }
         // 저장 직전에 최신 파일을 읽어 그 뒤에 붙인다.
         let (bytes, version) = match load_table(ctx.writer, &src, &def) {
@@ -646,7 +646,7 @@ impl RowEdit {
             cancel: Some(row_href(uid)),
         }));
         let title = orig.get(&def.id_col).cloned().unwrap_or_default();
-        Ok(PageView { title: format!("{} 고치기 · {title}", def.label), blocks })
+        Ok(PageView { title: format!("{} 수정 · {title}", def.label), blocks })
     }
 }
 
@@ -658,12 +658,12 @@ impl ActionProvider for RowEdit {
     fn render(&self, ctx: &ActionCtx, params: &Params) -> Result<PageView, QueryError> {
         let uid = params.get("uid").cloned().unwrap_or_default();
         let Some((src, def, id)) = self.locate(ctx, &uid) else {
-            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "고칠 행을 찾을 수 없어요.")] });
+            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "수정할 행을 찾을 수 없습니다.")] });
         };
         let (bytes, _) = ctx.writer.read(&src.id, &def.file).map_err(|e| QueryError(e.to_string()))?;
         let table = xl::read_table(&bytes, &def.sheet).map_err(|e| QueryError(e.0))?;
         let Some((_, vals)) = table.find_by_id(&def.id_col, &id) else {
-            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", format!("'{id}' 행이 Excel에 없어요."))] });
+            return Ok(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", format!("'{id}' 행이 Excel에 없습니다."))] });
         };
         let m = row_map(&table, vals);
         self.page(ctx, &uid, &def, &table.headers, &m, &m, None)
@@ -672,7 +672,7 @@ impl ActionProvider for RowEdit {
     fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
         let uid = form.get("_uid").cloned().unwrap_or_default();
         let Some((src, def, id)) = self.locate(ctx, &uid) else {
-            return Ok(ActionResult::Page(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "고칠 행을 찾을 수 없어요.")] }));
+            return Ok(ActionResult::Page(PageView { title: "찾을 수 없음".into(), blocks: vec![notice("critical", "수정할 행을 찾을 수 없습니다.")] }));
         };
         let typed: BTreeMap<String, String> = form
             .iter()
@@ -686,7 +686,7 @@ impl ActionProvider for RowEdit {
         let Some((row_no, vals)) = table.find_by_id(&def.id_col, &id).cloned() else {
             return Ok(ActionResult::Page(PageView {
                 title: "찾을 수 없음".into(),
-                blocks: vec![notice("critical", format!("'{id}' 행이 Excel에서 지워졌어요. 저장하지 않았어요."))],
+                blocks: vec![notice("critical", format!("'{id}' 행이 Excel에서 삭제되어 저장하지 않았습니다."))],
             }));
         };
         let current = row_map(&table, &vals);
@@ -698,7 +698,7 @@ impl ActionProvider for RowEdit {
             .collect();
         if !changed.is_empty() {
             let msg = format!(
-                "편집하는 사이 Excel에서 이 행이 바뀌었어요 ({}). 저장하지 않았어요. 지금 값을 확인하고 다시 고쳐 주세요.",
+                "편집하는 동안 Excel에서 이 행이 변경되어 저장하지 않았습니다 ({}). 현재 값을 확인한 후 다시 수정하십시오.",
                 changed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
             );
             return Ok(ActionResult::Page(self.page(ctx, &uid, &def, &table.headers, &current, &typed, Some(notice("warning", msg)))?));
