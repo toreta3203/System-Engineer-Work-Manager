@@ -710,7 +710,14 @@ struct DocNew;
 impl DocNew {
     fn form(&self, ctx: &ActionCtx, src: &WritableSource, v: &Params) -> Result<Form, QueryError> {
         let get = |k: &str| v.get(k).cloned().unwrap_or_default();
-        let folders = ctx.writer.folders(&src.id).map_err(err)?;
+        // '_템플릿/'·'_첨부/' 같은 '_' 로 시작하는 폴더와 할 일 폴더는 문서 저장 위치로 권하지 않는다
+        let folders: Vec<String> = ctx
+            .writer
+            .folders(&src.id)
+            .map_err(err)?
+            .into_iter()
+            .filter(|f| !f.split('/').any(|c| c.starts_with('_')) && f != "할 일" && !f.starts_with("할 일/"))
+            .collect();
         let mut fields = meta_fields(ctx, src, &get, Some(folders));
         for (i, _) in SECTIONS.iter().enumerate() {
             let name = format!("sec_{}", i + 1);

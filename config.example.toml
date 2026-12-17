@@ -51,7 +51,7 @@ path = "samples/calendar"
 # 처음 추가할 때 파일을 만듭니다. 폴더 바로 아래 할일.md 만 읽습니다.
 # 체크하면 이 폴더의 '완료 기록/날짜.md' 에 그날 완료한 일이 남습니다.
 # Obsidian에서도 보려면 path 를 vault 안 폴더(예: ".../vault/할 일")로 두고, vault 원본 options 에
-# skip = "할 일/" 을 넣어 기술 문서로 겹쳐 잡히지 않게 하세요.
+# skip = "할 일/, _템플릿/, _첨부/" 을 넣어 할 일·양식·첨부 파일이 기술 문서로 잡히지 않게 하세요.
 [[sources]]
 id = "todo"
 adapter = "todo"
