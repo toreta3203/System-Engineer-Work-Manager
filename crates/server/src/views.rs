@@ -283,12 +283,16 @@ enum Span {
 
 fn span_of(c: &Card) -> Span {
     match &c.content {
+        // 최근 장애는 장애가 없을 때(안내 글)도 목록 카드 자리에 둔다
+        CardContent::Text(_) if c.href.as_deref() == Some(INCIDENT_HREF) => Span::Half,
         CardContent::Stat { .. } | CardContent::Text(_) => Span::Stat,
         CardContent::Timeline(_) => Span::Full,
         _ if c.href.as_deref() == Some("/p/t-schedule") => Span::Full,
         _ => Span::Half,
     }
 }
+
+const INCIDENT_HREF: &str = "/p/t-incident";
 
 /// 목록형 카드에서 보여 줄 최대 항목 수. 같은 줄 카드의 높이를 맞춘다.
 const CARD_LIST_MAX: usize = 5;
@@ -327,7 +331,13 @@ fn card(c: &Card, span: &str) -> Markup {
 /// 대시보드 카드 배치: 통계 줄 + 12열 그리드(반 폭 카드는 둘씩 짝, 짝이 없으면 한 줄 전체).
 fn dashboard_cards(cards: &[Card]) -> Markup {
     let stats: Vec<&Card> = cards.iter().filter(|c| span_of(c) == Span::Stat).collect();
-    let main: Vec<&Card> = cards.iter().filter(|c| span_of(c) != Span::Stat).collect();
+    let mut main: Vec<&Card> = cards.iter().filter(|c| span_of(c) != Span::Stat).collect();
+    // 최근 장애는 문서 작성·할 일 아래로: 끝의 반 폭 카드(최근 바뀐 문서)와 짝을 이루는 자리
+    if let Some(pos) = main.iter().position(|c| c.href.as_deref() == Some(INCIDENT_HREF)) {
+        let inc = main.remove(pos);
+        let at = if main.last().is_some_and(|c| span_of(c) == Span::Half) { main.len() - 1 } else { main.len() };
+        main.insert(at, inc);
+    }
     let mut classes = vec!["s12"; main.len()];
     let mut i = 0;
     while i < main.len() {
@@ -1050,8 +1060,6 @@ pub fn menu(app: &App) -> String {
         .into_iter()
         .map(|n| Item { title: n.title, subtitle: None, href: Some(n.path), badge: None })
         .collect();
-    list.push(Item { title: "기술 문서 작성".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/doc-new".into()), badge: None });
-    list.push(Item { title: "작업 문서 작성".into(), subtitle: Some("빠른 작성".into()), href: Some("/a/work-new".into()), badge: None });
     list.push(Item { title: "설정".into(), subtitle: None, href: Some("/settings".into()), badge: None });
     layout(app, "/menu", "메뉴", items(&list))
 }

@@ -1542,7 +1542,7 @@ struct QuickWriteCard;
 impl DashboardCardProvider for QuickWriteCard {
     fn card(&self, _q: &dyn Query) -> Result<Card, QueryError> {
         Ok(Card {
-            title: "빠른 작성".into(),
+            title: "문서 작성".into(),
             content: CardContent::List(vec![
                 Item {
                     title: "기술 문서 작성".into(),
