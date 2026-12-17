@@ -416,7 +416,9 @@ kbd { font: 500 var(--fs-11)/1 var(--mono); color: var(--muted); padding: 3px 5p
 .wtab-add:hover, .aux-toggle:hover { background: var(--fill-2); color: var(--text); }
 .workbody { flex: 1; min-height: 0; display: flex; }
 .shell.ide main { flex: 1; min-width: 0; overflow-y: auto; padding: 24px clamp(20px, 3vw, 40px) 48px; scroll-padding-top: 16px; }
-.shell.ide main > * { max-width: 1180px; }
+/* 넓은 화면(전체 화면)에서도 꽉 차게. 문서 본문만 읽기 좋은 폭으로 */
+.shell.ide main > * { max-width: none; }
+.shell.ide main .md { max-width: 1180px; }
 .aux { width: 220px; flex: none; overflow-y: auto; padding: 16px 10px; box-shadow: inset 1px 0 0 var(--hair); font-size: var(--fs-12); }
 html.aux-off .aux { display: none; }
 .aux-head { font-size: var(--fs-11); font-weight: 600; color: var(--muted); padding: 8px 8px 4px; letter-spacing: .02em; }
