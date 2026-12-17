@@ -803,3 +803,20 @@ main > p.muted { font-size: 12.5px; }
 .combo-list li.combo-more { color: var(--muted); font-size: 12.5px; text-align: center; border-top: 1px solid var(--hair, var(--line)); border-radius: 0 0 6px 6px; margin-top: 2px; }
 .combo-list[hidden], .combo-list li[hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .combo-list { animation: none; } }
+
+/* 폰: 입력 칸 글자가 16px 보다 작으면 iOS 가 누를 때 화면을 확대한다. 모든 입력 칸을 16px 이상으로 */
+@media (max-width: 760px) {
+  input:not([type=checkbox]):not([type=radio]), textarea, select,
+  [data-layout="ide"] .field textarea.code, [data-layout="ide"] .field input, [data-layout="ide"] .field textarea,
+  .tsearch input, [data-layout="ide"] .tsearch input, .fsearch, .searchbar input { font-size: 16px !important; }
+  [data-layout="ide"] .field textarea.code { line-height: 1.45; }
+}
+
+/* 입력 칸 안내 글(placeholder): 모든 칸을 '4. 확인 방법' 칸의 안내 글과 같은 글꼴·크기로 한 규칙에서 통일.
+   (안내 글 크기는 입력 글자 크기와 별개라서, 입력 16px — 폰 확대 방지 — 와 충돌하지 않는다.) */
+input::placeholder, textarea::placeholder,
+[data-layout="ide"] .field textarea.code::placeholder {
+  font-family: var(--mono); font-weight: 400; font-style: normal; font-size: var(--fs-12, 12px);
+  letter-spacing: normal; color: var(--muted); opacity: .8;
+}
+input { text-overflow: ellipsis; }
