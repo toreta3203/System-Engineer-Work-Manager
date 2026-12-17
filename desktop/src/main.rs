@@ -80,6 +80,11 @@ fn is_internal(u: &Url) -> bool {
     u.scheme() == "tauri" || u.host_str() == Some("tauri.localhost") || u.scheme() == "about"
 }
 
+/// 윈도우 기본 앱에 넘겨도 되는 링크 종류. file:, ms-settings:, 실행 파일 연결 같은 것은 막는다.
+fn external_ok(u: &Url) -> bool {
+    matches!(u.scheme(), "http" | "https" | "mailto" | "obsidian")
+}
+
 #[derive(Serialize)]
 struct SettingsView {
     server: String,
@@ -278,8 +283,10 @@ fn main() {
                     if (url.scheme() == "https" || url.scheme() == "http") && same_server(url, &server) {
                         return true;
                     }
-                    // 서버 밖 주소·obsidian:// 같은 링크는 윈도우 기본 앱으로
-                    let _ = handle.opener().open_url(url.as_str(), None::<&str>);
+                    // 서버 밖 주소·obsidian:// 같은 링크는 윈도우 기본 앱으로 (허용한 종류만, 나머지는 무시)
+                    if external_ok(url) {
+                        let _ = handle.opener().open_url(url.as_str(), None::<&str>);
+                    }
                     false
                 })
                 .build()?;
@@ -326,5 +333,15 @@ mod tests {
         assert!(is_internal(&Url::parse("http://tauri.localhost/index.html").unwrap()));
         assert!(is_internal(&Url::parse("tauri://localhost/index.html").unwrap()));
         assert!(!is_internal(&Url::parse("obsidian://open?vault=x").unwrap()));
+    }
+
+    #[test]
+    fn external_link_schemes() {
+        for ok in ["https://example.com/", "http://a.example/", "mailto:a@example.com", "obsidian://open?vault=x"] {
+            assert!(external_ok(&Url::parse(ok).unwrap()), "{ok}");
+        }
+        for bad in ["file:///C:/Windows/System32/calc.exe", "ms-settings:privacy", "javascript:alert(1)", "smb://host/share", "ms-msdt:/id", "search-ms:query=x"] {
+            assert!(!external_ok(&Url::parse(bad).unwrap()), "{bad}");
+        }
     }
 }

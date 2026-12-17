@@ -114,6 +114,12 @@ impl Calendars {
             }
             let tmp = src.path.join(".calendar.ics.tmp");
             std::fs::write(&tmp, &body).map_err(|e| e.to_string())?;
+            // 일정 내용이므로 이 계정만 읽게
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
             std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
             Ok((body.len(), true))
         });

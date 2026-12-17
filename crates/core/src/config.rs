@@ -47,11 +47,14 @@ pub struct ServerConfig {
     pub bind: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// 이 이름으로 온 요청만 받는다 (DNS 바꿔치기 막기). 127.0.0.1·localhost·*.ts.net 은 늘 허용.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { bind: default_bind(), port: default_port() }
+        Self { bind: default_bind(), port: default_port(), allowed_hosts: Vec::new() }
     }
 }
 

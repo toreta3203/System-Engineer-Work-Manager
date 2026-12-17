@@ -159,7 +159,45 @@ pub fn router(app: Shared) -> Router {
         .route("/icons/icon-512.png", get(|| png(include_bytes!("../assets/icon-512.png"))))
         .route("/apple-touch-icon.png", get(|| png(include_bytes!("../assets/apple-touch-icon.png"))))
         .fallback(not_found)
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
+}
+
+/// 이 서버의 이름인가: 127.0.0.1·localhost·::1, Tailscale 이름(*.ts.net), 설정의 allowed_hosts.
+/// 모르는 이름으로 온 요청은 DNS 바꿔치기(rebinding)일 수 있으므로 받지 않는다.
+pub(crate) fn host_allowed(host: &str, extra: &[String]) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("").to_string()
+    } else {
+        h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(n, _)| n).unwrap_or(&h).to_string()
+    };
+    let name = name.trim_end_matches('.');
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+        || (name.ends_with(".ts.net") && name.len() > ".ts.net".len())
+        || extra.iter().any(|e| e.trim().trim_end_matches('.').eq_ignore_ascii_case(name))
+}
+
+/// 모든 요청: 이름 확인 → (상태를 바꾸는 요청이면) 출처 확인 → 응답에 보안 헤더.
+async fn guard(State(app): State<Shared>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let headers = req.headers();
+    if let Some(host) = headers.get(header::HOST) {
+        let ok = host.to_str().map(|h| host_allowed(h, &app.cfg.server.allowed_hosts)).unwrap_or(false);
+        if !ok {
+            return (StatusCode::MISDIRECTED_REQUEST, "이 주소로는 접속할 수 없습니다.").into_response();
+        }
+    }
+    let m = req.method();
+    if !(m == axum::http::Method::GET || m == axum::http::Method::HEAD || m == axum::http::Method::OPTIONS) && !same_origin(headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("same-origin"));
+    res
 }
 
 async fn asset(ct: &'static str, body: &'static str) -> Response {
@@ -645,7 +683,7 @@ mod tests {
     async fn post(app: &Shared, uri: &str, form: &[(&str, &str)], origin: Option<&str>) -> (StatusCode, String, String) {
         let body: Vec<String> =
             form.iter().map(|(k, v)| format!("{}={}", ewm_core_api::url_encode(k), ewm_core_api::url_encode(v))).collect();
-        let mut req = Request::post(uri).header("content-type", "application/x-www-form-urlencoded").header("host", "ewm.test");
+        let mut req = Request::post(uri).header("content-type", "application/x-www-form-urlencoded").header("host", "localhost");
         if let Some(o) = origin {
             req = req.header("origin", o);
         }
@@ -706,13 +744,13 @@ mod tests {
             ("sec_1", "백업 확인\n승인 메일"),
             ("sec_2", "업그레이드 실행"),
         ];
-        let (s, loc, _) = post(&app, "/a/work-new", &form, Some("https://ewm.test")).await;
+        let (s, loc, _) = post(&app, "/a/work-new", &form, Some("https://localhost")).await;
         assert_eq!(s, StatusCode::SEE_OTHER, "저장 후 문서로 이동");
         let path = dir.path().join("vault/작업 기록/가나다전자_OS 업그레이드_2026-12-22.md");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("work_date: 2026-12-22\n") && text.contains("## 사전 작업\n\n- [ ] 백업 확인\n- [ ] 승인 메일\n"));
         // 같은 이름으로 한 번 더 저장하면 " (2)" 를 붙인 새 파일
-        let (s2, loc2, _) = post(&app, "/a/work-new", &form, Some("https://ewm.test")).await;
+        let (s2, loc2, _) = post(&app, "/a/work-new", &form, Some("https://localhost")).await;
         assert_eq!(s2, StatusCode::SEE_OTHER);
         assert!(dir.path().join("vault/작업 기록/가나다전자_OS 업그레이드_2026-12-22 (2).md").exists(), "{loc2}");
         std::fs::remove_file(dir.path().join("vault/작업 기록/가나다전자_OS 업그레이드_2026-12-22 (2).md")).unwrap();
@@ -729,7 +767,7 @@ mod tests {
 
         // 체크: 두 번째 항목만 바뀜
         let uid = "doc:작업 기록/가나다전자_OS 업그레이드_2026-12-22.md";
-        let (s, _, _) = post(&app, "/a/doc-check", &[("uid", uid), ("i", "1"), ("done", "1")], Some("https://ewm.test")).await;
+        let (s, _, _) = post(&app, "/a/doc-check", &[("uid", uid), ("i", "1"), ("done", "1")], Some("https://localhost")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("- [ ] 백업 확인\n- [x] 승인 메일\n"));
@@ -749,7 +787,7 @@ mod tests {
         let (_, b) = get(&app, "/a/doc-new").await;
         assert!(pos(&b, "RHEL 9.6") < pos(&b, "RHEL 9.4") && pos(&b, "RHEL 9.4") < pos(&b, "RHEL 8.10"));
         // 직접 정렬: 지금 순서에서 시작, 끌어 놓은 순서 저장
-        let o = Some("https://ewm.test");
+        let o = Some("https://localhost");
         let (s, _, _) = post(&app, "/settings/choices", &[("op", "sort"), ("field", "category"), ("mode", "manual")], o).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let order = "점검\n설치\n매뉴얼\n설정\n장애조치";
@@ -757,8 +795,8 @@ mod tests {
             .oneshot(
                 Request::post("/settings/choices")
                     .header("content-type", "application/x-www-form-urlencoded")
-                    .header("host", "ewm.test")
-                    .header("origin", "https://ewm.test")
+                    .header("host", "localhost")
+                    .header("origin", "https://localhost")
                     .header("x-partial", "1")
                     .body(Body::from(format!("op=order&field=category&value={}", ewm_core_api::url_encode(order))))
                     .unwrap(),
@@ -832,14 +870,14 @@ mod tests {
 
         let (s, _, _) = post(&app, "/settings/theme", &[("mode", "dark")], Some("https://evil.example")).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
-        let (s, loc, _) = post(&app, "/settings/theme", &[("mode", "dark")], Some("http://ewm.test")).await;
+        let (s, loc, _) = post(&app, "/settings/theme", &[("mode", "dark")], Some("http://localhost")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert!(loc.starts_with("/settings?theme="), "{loc}");
         let (_, b) = get(&app, "/p/docs").await;
         assert!(b.contains(r#"data-theme="graphite" data-mode="dark""#));
         assert!(b.contains(r##"name="theme-color" content="#1b1c1f""##), "어두운 바탕색");
 
-        let (_, loc, _) = post(&app, "/settings/theme", &[("mode", "sepia")], Some("http://ewm.test")).await;
+        let (_, loc, _) = post(&app, "/settings/theme", &[("mode", "sepia")], Some("http://localhost")).await;
         assert!(loc.contains(&ewm_core_api::url_encode("오류")), "{loc}");
         assert_eq!(app.theme.get().mode, "dark", "잘못된 값은 저장하지 않는다");
 
@@ -859,6 +897,41 @@ mod tests {
         let (s, css) = get(&app, "/static/themes.css").await;
         assert_eq!(s, StatusCode::OK);
         assert!(css.contains(r#"[data-theme="graphite"][data-mode="system"]"#) && !css.contains("mono"));
+    }
+
+    #[test]
+    fn hosts_allowlist() {
+        for h in ["127.0.0.1:8080", "localhost:8099", "[::1]:8080", "shhas-mac-mini.tailbdb021.ts.net", "mini.example.ts.net.", "LOCALHOST"] {
+            assert!(host_allowed(h, &[]), "{h}");
+        }
+        for h in ["evil.example", "evil.example:8080", "ts.net", "127.0.0.1.evil.example", "localhost.evil.example", "x.ts.net.evil.example"] {
+            assert!(!host_allowed(h, &[]), "{h}");
+        }
+        assert!(host_allowed("ewm.lan:8080", &["ewm.lan".into()]));
+    }
+
+    #[tokio::test]
+    async fn guard_blocks_unknown_host_and_cross_site_posts() {
+        let (app, _d) = test_app();
+        // 모르는 이름 (DNS 바꿔치기)
+        let res = router(app.clone()).oneshot(Request::get("/").header("host", "evil.example").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::MISDIRECTED_REQUEST);
+        let res = router(app.clone())
+            .oneshot(Request::post("/settings/theme").header("host", "evil.example").header("origin", "http://evil.example").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::MISDIRECTED_REQUEST);
+        // 다시 훑기도 다른 사이트에서는 거절
+        let (st, _, _) = post(&app, "/settings/reindex", &[], Some("https://evil.example")).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        // 보안 헤더
+        let res = router(app.clone()).oneshot(Request::get("/").header("host", "localhost:8080").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let h = res.headers();
+        assert_eq!(h.get("x-frame-options").unwrap(), "DENY");
+        assert_eq!(h.get("content-security-policy").unwrap(), "frame-ancestors 'none'");
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(h.get("referrer-policy").unwrap(), "same-origin");
     }
 
     #[tokio::test]
@@ -901,7 +974,7 @@ mod tests {
             ("sec_1", "멀티패스 상태 점검"),
             ("sec_3", "```bash\nmultipath -ll\n```"),
         ];
-        let (s, loc, _) = post(&app, "/a/doc-new", &form, Some("https://ewm.test")).await;
+        let (s, loc, _) = post(&app, "/a/doc-new", &form, Some("https://localhost")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let path = dir.path().join("vault/Linux/새폴더/멀티패스 점검- 절차.md");
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1110,7 +1183,7 @@ mod tests {
         assert_eq!(s, StatusCode::FORBIDDEN);
 
         // 대시보드 한 줄 추가 (파일이 없으면 만든다)
-        let (s, loc, _) = post(&app, "/a/todo-add", &[("text", "보고서 보내기"), ("back", "/")], Some("https://ewm.test")).await;
+        let (s, loc, _) = post(&app, "/a/todo-add", &[("text", "보고서 보내기"), ("back", "/")], Some("https://localhost")).await;
         assert_eq!((s, loc.as_str()), (StatusCode::SEE_OTHER, "/"));
         // 메뉴에서 마감일·고객사와 함께 추가, 바깥 주소로는 돌아가지 않음
         let (_, loc, _) = post(
