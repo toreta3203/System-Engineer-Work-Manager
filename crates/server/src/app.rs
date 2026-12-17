@@ -55,6 +55,7 @@ fn organizer_service(cfg: &Config) -> Option<Arc<ewm_organizer::Service>> {
         root: o.root.clone(),
         rules_path: o.rules_path(),
         state_dir: o.state_dir.clone().unwrap_or_else(|| cfg.data_dir.join("organizer")),
+        trash_dir: None,
     })))
 }
 

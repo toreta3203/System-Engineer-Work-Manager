@@ -144,6 +144,7 @@ fn trigger_label(t: &str) -> &'static str {
         "approve" => "승인 이동",
         "review" => "검토함 이동",
         "recover" => "복구",
+        "delete" => "삭제(휴지통)",
         _ => "실행",
     }
 }
@@ -151,7 +152,8 @@ fn trigger_label(t: &str) -> &'static str {
 fn run_summary(r: &RunRecord) -> String {
     let mut parts = vec![];
     if !r.report.moved.is_empty() {
-        parts.push(format!("이동 {}건", r.report.moved.len()));
+        let label = if r.trigger == "delete" { "삭제" } else { "이동" };
+        parts.push(format!("{label} {}건", r.report.moved.len()));
     }
     if !r.report.changed.is_empty() {
         parts.push(format!("바뀌어 보류 {}건", r.report.changed.len()));
@@ -519,7 +521,7 @@ fn run_detail(r: &RunRecord, b: &mut Vec<Block>) {
             .collect()
     };
     for (title, list) in [
-        ("옮김", lines(&r.report.moved)),
+        (if r.trigger == "delete" { "휴지통으로 보냄" } else { "옮김" }, lines(&r.report.moved)),
         ("이미 옮겨져 있음", lines(&r.report.already)),
         ("미리보기 이후 바뀌어 보류 (다음 미리보기에서 다시 계획)", lines(&r.report.changed)),
         ("실패", lines(&r.report.failed)),
@@ -794,6 +796,24 @@ impl ActionProvider for OrgAction {
                         redirect: with_msg(&tab_href("review"), &format!("그대로 둡니다: {src}")),
                     });
                 }
+                if get("op") == "delete" {
+                    if get("confirm") != "1" {
+                        return Ok(ActionResult::Page(page(
+                            "삭제 확인",
+                            vec![
+                                Block::Properties(vec![("항목".into(), src.clone())]),
+                                notice("warning", "이 항목을 휴지통으로 보냅니다. Mac 휴지통이나 OneDrive 웹의 휴지통에서 되살릴 수 있습니다."),
+                                Block::Form(Form {
+                                    action: "/a/org-review".into(),
+                                    fields: vec![hidden("src", src), hidden("op", "delete"), hidden("confirm", "1")],
+                                    submit: "삭제".into(),
+                                    cancel: Some(tab_href("review")),
+                                }),
+                            ],
+                        )));
+                    }
+                    return Ok(run_result(svc.trash(&src)));
+                }
                 let folder = get("folder");
                 if folder.trim().is_empty() {
                     let mut v = review_form(svc, &src)?;
@@ -892,6 +912,7 @@ fn review_form(svc: &Service, src: &str) -> Result<PageView, QueryError> {
                 FieldKind::Select(vec![
                     ("move".into(), "이 폴더로 옮기기".into()),
                     ("ignore".into(), "옮기지 않고 그대로 두기".into()),
+                    ("delete".into(), "파일 삭제 (휴지통으로)".into()),
                 ]),
             )
             .value("move"),

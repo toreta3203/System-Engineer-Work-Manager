@@ -12,13 +12,13 @@
 
 use crate::classify::{Rules, normalize};
 use crate::config::{RulesFile, check_folder};
-use crate::filesystem::{Stamp, present, validate_chain};
+use crate::filesystem::{Stamp, present, rename_exclusive, validate_chain};
 use crate::journal::Journal;
-use crate::runlog;
 use crate::plan::{
-    self, Action, ApplyReport, Entry, Plan, PlanOptions, RecoverReport, RouteGuard,
+    self, Action, ApplyReport, Entry, MoveLine, Plan, PlanOptions, RecoverReport, RouteGuard,
     choose_destination,
 };
+use crate::runlog;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -42,6 +42,8 @@ pub struct ServiceConfig {
     pub rules_path: PathBuf,
     /// OneDrive 밖의 상태 폴더
     pub state_dir: PathBuf,
+    /// 지운 항목을 보낼 휴지통. 없으면 `~/.Trash` (macOS 휴지통).
+    pub trash_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -303,12 +305,17 @@ impl Service {
     }
 
     pub fn root(&self) -> Result<PathBuf> {
-        let root = self
-            .cfg
-            .root
-            .canonicalize()
-            .with_context(|| format!("OneDrive 폴더를 찾을 수 없습니다: {}", self.cfg.root.display()))?;
-        ensure!(root.is_dir(), "OneDrive 폴더가 아닙니다: {}", root.display());
+        let root = self.cfg.root.canonicalize().with_context(|| {
+            format!(
+                "OneDrive 폴더를 찾을 수 없습니다: {}",
+                self.cfg.root.display()
+            )
+        })?;
+        ensure!(
+            root.is_dir(),
+            "OneDrive 폴더가 아닙니다: {}",
+            root.display()
+        );
         Ok(root)
     }
 
@@ -320,7 +327,8 @@ impl Service {
 
     pub fn load_rules_doc(&self) -> Result<RulesDoc> {
         let path = &self.cfg.rules_path;
-        let bytes = fs::read(path).with_context(|| format!("규칙 파일 읽기: {}", path.display()))?;
+        let bytes =
+            fs::read(path).with_context(|| format!("규칙 파일 읽기: {}", path.display()))?;
         let text = String::from_utf8(bytes.clone()).context("규칙 파일은 UTF-8 이어야 합니다")?;
         let file = RulesFile::parse(&text)?;
         let modified = fs::metadata(path)
@@ -346,15 +354,18 @@ impl Service {
         let _g = self.lock();
         let rules = Rules::from_file(new)?;
         let path = &self.cfg.rules_path;
-        let current = fs::read(path).with_context(|| format!("규칙 파일 읽기: {}", path.display()))?;
+        let current =
+            fs::read(path).with_context(|| format!("규칙 파일 읽기: {}", path.display()))?;
         if sha256_hex(&current) != expected_version {
             bail!(
                 "편집하는 사이 규칙 파일이 다른 곳에서 바뀌었습니다. 다시 열어서 고쳐 주세요. (내 입력은 저장되지 않았습니다)"
             );
         }
-        let backup = self
-            .dir("rules-backups")
-            .join(format!("{}-{}", new_id(), path.file_name().unwrap().to_string_lossy()));
+        let backup = self.dir("rules-backups").join(format!(
+            "{}-{}",
+            new_id(),
+            path.file_name().unwrap().to_string_lossy()
+        ));
         write_atomic(&backup, &current)?;
         prune(&self.dir("rules-backups"), 200);
         write_atomic(path, new.to_text()?.as_bytes())?;
@@ -474,7 +485,9 @@ impl Service {
         if !id.chars().all(|c| c.is_ascii_digit() || c == '-') {
             return None;
         }
-        read_json(&self.dir("plans").join(format!("{id}.json"))).ok().flatten()
+        read_json(&self.dir("plans").join(format!("{id}.json")))
+            .ok()
+            .flatten()
     }
 
     fn write_plan(&self, saved: &SavedPlan) -> Result<()> {
@@ -549,7 +562,9 @@ impl Service {
 
     /// 로그가 있는 달 목록 (최근 달부터).
     pub fn log_months(&self) -> Vec<String> {
-        self.log_dir().map(|d| runlog::months(&d)).unwrap_or_default()
+        self.log_dir()
+            .map(|d| runlog::months(&d))
+            .unwrap_or_default()
     }
 
     /// 한 달 로그 원문.
@@ -594,7 +609,9 @@ impl Service {
         let mut run = self.start("approve");
         run.plan_id = Some(plan_id.into());
         let r = (|| -> Result<()> {
-            let saved = self.plan(plan_id).context("미리보기를 찾을 수 없습니다. 새로 만들어 주세요.")?;
+            let saved = self
+                .plan(plan_id)
+                .context("미리보기를 찾을 수 없습니다. 새로 만들어 주세요.")?;
             run.planned = saved.plan.count();
             let wanted: HashSet<String> = sources.iter().map(|s| normalize(s)).collect();
             ensure!(!wanted.is_empty(), "옮길 항목을 고르세요.");
@@ -627,10 +644,18 @@ impl Service {
             RouteGuard::new(&rules).check(&rel, &Path::new(folder).join("x"))?;
             let abs = validate_chain(&root, &rel)?;
             ensure!(present(&abs)?, "원본이 없습니다: {source}");
-            let name = rel.file_name().and_then(|n| n.to_str()).context("파일 이름")?;
+            let name = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("파일 이름")?;
             let (stamp, _) = Stamp::snapshot(&abs)?;
-            let destination =
-                choose_destination(&root, Path::new(folder), name, stamp.directory, &mut HashSet::new())?;
+            let destination = choose_destination(
+                &root,
+                Path::new(folder),
+                name,
+                stamp.directory,
+                &mut HashSet::new(),
+            )?;
             RouteGuard::new(&rules).check(&rel, &destination)?;
             let plan = Plan {
                 version: 1,
@@ -652,6 +677,83 @@ impl Service {
         }
         let run = self.record(run);
         let _ = self.preview_locked("after-review");
+        run
+    }
+
+    fn trash_dir(&self) -> Result<PathBuf> {
+        let dir = match &self.cfg.trash_dir {
+            Some(d) => d.clone(),
+            None => PathBuf::from(std::env::var_os("HOME").context("HOME 폴더를 알 수 없습니다.")?)
+                .join(".Trash"),
+        };
+        ensure!(dir.is_dir(), "휴지통 폴더가 없습니다: {}", dir.display());
+        Ok(dir)
+    }
+
+    /// 지금 정리 대상(승인 대기·검토함)에 있는 항목을 휴지통으로 보낸다.
+    /// macOS 휴지통에서 되살릴 수 있고, OneDrive 웹의 휴지통에도 남는다.
+    pub fn trash(&self, source: &str) -> RunRecord {
+        let _g = self.lock();
+        let mut run = self.start("delete");
+        run.note = format!("{source} → 휴지통");
+        let r = (|| -> Result<()> {
+            let saved = self
+                .latest_plan()
+                .context("미리보기가 없습니다. 새로 만들어 주세요.")?;
+            let entry = saved
+                .plan
+                .entries
+                .iter()
+                .find(|e| {
+                    matches!(e.action, Action::Move { .. } | Action::Review { .. })
+                        && normalize(&e.source.to_string_lossy()) == normalize(source)
+                })
+                .context("승인 대기·검토함에 있는 항목만 지울 수 있습니다. 미리보기를 새로 만들어 주세요.")?;
+            let rel = entry.source.clone();
+            let root = self.root()?;
+            let abs = validate_chain(&root, &rel)?;
+            ensure!(present(&abs)?, "원본이 없습니다: {source}");
+            let trash = self.trash_dir()?;
+            let name = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("파일 이름")?;
+            let (stem, ext) = match name.rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() && !abs.is_dir() => (s.to_string(), format!(".{e}")),
+                _ => (name.to_string(), String::new()),
+            };
+            let mut n = 0;
+            let dest = loop {
+                let candidate = if n == 0 {
+                    name.to_string()
+                } else {
+                    format!("{stem} ({n}){ext}")
+                };
+                let dest = trash.join(&candidate);
+                match rename_exclusive(&abs, &dest) {
+                    Ok(()) => break dest,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+                    Err(e) => {
+                        return Err(e)
+                            .with_context(|| format!("휴지통으로 옮기기: {}", abs.display()));
+                    }
+                }
+            };
+            run.report.moved.push(MoveLine {
+                source: rel.to_string_lossy().replace('\\', "/"),
+                destination: format!(
+                    "휴지통/{}",
+                    dest.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                message: String::new(),
+            });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            run.error = Some(format!("{e:#}"));
+        }
+        let run = self.record(run);
+        let _ = self.preview_locked("after-delete");
         run
     }
 
@@ -708,7 +810,9 @@ impl Service {
             }
             let rules = self.rules()?;
             let root = self.root()?;
-            self.run_plan(&mut run, &rules, &root, &saved.plan, |e| s.auto_eligible(&rules, e))?;
+            self.run_plan(&mut run, &rules, &root, &saved.plan, |e| {
+                s.auto_eligible(&rules, e)
+            })?;
             if !run.report.moved.is_empty() {
                 let _ = self.preview_locked("after-schedule");
             }
@@ -740,6 +844,8 @@ impl Service {
         if !id.chars().all(|c| c.is_ascii_digit() || c == '-') {
             return None;
         }
-        read_json(&self.dir("runs").join(format!("{id}.json"))).ok().flatten()
+        read_json(&self.dir("runs").join(format!("{id}.json")))
+            .ok()
+            .flatten()
     }
 }

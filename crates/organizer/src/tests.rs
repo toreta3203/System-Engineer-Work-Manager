@@ -230,6 +230,7 @@ fn env() -> Result<Env> {
         root: root.clone(),
         rules_path,
         state_dir: st.path().join("organizer"),
+        trash_dir: None,
     });
     initialize(&root, &svc.rules()?)?;
     let mut s = Settings::default();

@@ -61,6 +61,7 @@ fn setup() -> (tempfile::TempDir, std::path::PathBuf, Arc<Service>) {
         root: root.clone(),
         rules_path: root.join("Powershell/OneDrive_Organizer_Rules.json"),
         state_dir: dir.path().join("state"),
+        trash_dir: Some(dir.path().join("trash")),
     }));
     let s = Settings { min_age_hours: 0, ..Settings::default() };
     svc.save_settings(&s).unwrap();
@@ -245,4 +246,32 @@ fn settings_save_and_validate() {
         panic!()
     };
     assert_eq!(svc.settings().mode, Mode::Mixed, "잘못된 값은 저장하지 않음");
+}
+
+#[test]
+fn review_delete_asks_then_sends_to_trash() {
+    let (d, root, svc) = setup();
+    fs::create_dir_all(d.path().join("trash")).unwrap();
+    fs::write(root.join("00_Inbox/모호한.txt"), b"x").unwrap();
+    fs::write(d.path().join("trash/모호한.txt"), b"old").unwrap();
+    let r = reg(&svc);
+    act(&r, "org-preview", Params::new());
+    // 처음에는 확인 화면만, 파일은 그대로
+    let first = act(&r, "org-review", params(&[("src", "00_Inbox/모호한.txt"), ("op", "delete")]));
+    assert!(matches!(first, ActionResult::Page(ref v) if v.title == "삭제 확인"));
+    assert!(root.join("00_Inbox/모호한.txt").exists());
+    act(&r, "org-review", params(&[("src", "00_Inbox/모호한.txt"), ("op", "delete"), ("confirm", "1")]));
+    assert!(!root.join("00_Inbox/모호한.txt").exists());
+    // 휴지통에 같은 이름이 있으면 덮어쓰지 않고 이름을 바꾼다
+    assert_eq!(fs::read(d.path().join("trash/모호한.txt")).unwrap(), b"old");
+    assert_eq!(fs::read(d.path().join("trash/모호한 (1).txt")).unwrap(), b"x");
+    let text = svc.log_text(&svc.log_months()[0]).unwrap();
+    assert!(text.contains("삭제(휴지통) · 삭제 1건"));
+    assert!(text.contains("| 삭제 | 00_Inbox/모호한.txt | 휴지통/모호한 (1).txt |"));
+    // 정리 대상이 아닌 파일은 지우지 않는다
+    fs::create_dir_all(root.join("04_사내업무")).unwrap();
+    fs::write(root.join("04_사내업무/a.txt"), b"x").unwrap();
+    act(&r, "org-review", params(&[("src", "04_사내업무/a.txt"), ("op", "delete"), ("confirm", "1")]));
+    assert!(root.join("04_사내업무/a.txt").exists());
+    assert!(svc.runs(1)[0].error.is_some());
 }

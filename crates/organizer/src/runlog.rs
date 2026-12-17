@@ -69,6 +69,7 @@ fn trigger_label(t: &str) -> &'static str {
         "approve" => "승인 이동",
         "review" => "검토함 이동",
         "recover" => "복구",
+        "delete" => "삭제(휴지통)",
         _ => "실행",
     }
 }
@@ -100,8 +101,13 @@ fn dest_folder(source: &str, destination: &str) -> String {
 
 fn summary(r: &RunRecord) -> String {
     let mut parts = vec![];
+    let moved = if r.trigger == "delete" {
+        "삭제"
+    } else {
+        "이동"
+    };
     for (label, n) in [
-        ("이동", r.report.moved.len()),
+        (moved, r.report.moved.len()),
         ("바뀌어 보류", r.report.changed.len()),
         ("실패", r.report.failed.len()),
         ("복구", r.recover.recovered.len()),
@@ -139,8 +145,13 @@ pub fn render(r: &RunRecord) -> String {
         out += &format!("- **오류**: {}\n", e.replace('\n', " "));
     }
     let mut rows = vec![];
+    let moved = if r.trigger == "delete" {
+        "삭제"
+    } else {
+        "옮김"
+    };
     for (label, list) in [
-        ("옮김", &r.report.moved),
+        (moved, &r.report.moved),
         ("이미 옮겨져 있음", &r.report.already),
         ("바뀌어 보류", &r.report.changed),
         ("실패", &r.report.failed),
