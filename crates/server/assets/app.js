@@ -739,7 +739,8 @@
 
 // 설정 > 선택지 관리: 버전 '+' 입력, 직접 정렬(끌기·Alt+↑↓)
 (function () {
-  document.querySelectorAll(".pv-add").forEach(function (f) {
+  function initBox(box) {
+  box.querySelectorAll(".pv-add").forEach(function (f) {
     var input = f.querySelector(".pv-add-input");
     f.querySelector(".pv-plus").addEventListener("click", function () {
       if (f.classList.contains("open") && input.value.trim()) { f.requestSubmit ? f.requestSubmit() : f.submit(); return; }
@@ -749,7 +750,7 @@
     input.addEventListener("blur", function () { if (!input.value.trim()) setTimeout(function () { f.classList.remove("open"); }, 150); });
   });
 
-  document.querySelectorAll('.choice-admin[data-sort="manual"]').forEach(function (box) {
+  if (box.getAttribute("data-sort") === "manual") (function () {
     var field = box.getAttribute("data-field");
     function order() {
       var out = [];
@@ -809,5 +810,45 @@
       (t.classList.contains("pv-row") ? t : t.querySelector(".chip")).focus();
       save();
     });
+  })();
+  }
+  document.querySelectorAll(".choice-admin").forEach(initBox);
+
+  // 정렬 방식·추가·삭제·기본값 복원: 페이지를 다시 불러오지 않고 그 카드만 바꾼다
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target, box = form.closest && form.closest(".choice-admin");
+    if (!box || ev.defaultPrevented) return;
+    ev.preventDefault();
+    var fd = new FormData(form);
+    var sub = ev.submitter;
+    if (sub && sub.name && !fd.has(sub.name)) fd.append(sub.name, sub.value);
+    var focusSel = form.classList.contains("pv-new") ? ".pv-new input[name=product]"
+      : form.classList.contains("inline-add") ? ".inline-add input[name=value]"
+      : form.classList.contains("pv-add") ? '.pv-row[data-product="' + CSS.escape(form.querySelector("[name=product]").value) + '"] .pv-plus'
+      : null;
+    var btns = form.querySelectorAll("button");
+    btns.forEach(function (b) { b.disabled = true; });
+    fetch(form.action, { method: "POST", body: new URLSearchParams(fd), headers: { "X-Fragment": "choices" } })
+      .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var fresh = doc.getElementById(box.id);
+        if (!fresh) throw new Error();
+        fresh.open = box.open;
+        box.replaceWith(fresh);
+        initBox(fresh);
+        var note = doc.querySelector(".choice-msg");
+        fresh.querySelectorAll(".choice-msg").forEach(function (n) { n.remove(); });
+        if (note && note.classList.contains("tone-critical")) fresh.querySelector(".fgroup-body").prepend(note);
+        if (focusSel) { var f = fresh.querySelector(focusSel); if (f) f.focus(); }
+        else if (sub && sub.classList.contains("seg")) { var s = fresh.querySelector('.choice-sort button[value="' + sub.value + '"]'); if (s) s.focus(); }
+      })
+      .catch(function () {
+        btns.forEach(function (b) { b.disabled = false; });
+        var n = box.querySelector(".choice-msg") || document.createElement("p");
+        n.className = "choice-msg notice tone-critical";
+        n.textContent = "저장하지 못하였습니다. 연결을 확인하십시오.";
+        box.querySelector(".fgroup-body").prepend(n);
+      });
   });
 })();

@@ -1269,6 +1269,11 @@ fn ai_section(app: &App, msg: Option<&str>) -> Markup {
     }
 }
 
+/// 설정 화면이 fetch 로 보낸 선택지 요청의 응답: 선택지 관리 부분만
+pub fn choices_fragment(app: &App, msg: &str) -> String {
+    choices_section(app, Some(msg)).into_string()
+}
+
 fn choices_section(app: &App, msg: Option<&str>) -> Markup {
     use crate::choices::{product_rows, SORT_MODES, TABLE_FIELDS};
     let map = app.sorted_choices();
@@ -1288,7 +1293,7 @@ fn choices_section(app: &App, msg: Option<&str>) -> Markup {
     html! {
         h2.section #choices { "선택지 관리 (문서 작성)" }
         p.lead { "문서 작성 시 입력한 글자와 일치하는 선택지가 아래 순서대로 표시됩니다. 고객사·장비·태그는 등록된 값도 함께 표시됩니다." }
-        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+        @if let Some(m) = msg { div.notice.choice-msg class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
         @for (key, label) in ewm_plugin_authoring::CHOICE_FIELDS {
             @let list = map.get(*key).cloned().unwrap_or_default();
             @let mode = app.choices.sort_mode(key);

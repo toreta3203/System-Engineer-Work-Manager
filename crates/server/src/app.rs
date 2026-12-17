@@ -469,6 +469,11 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
         // 끌어서 순서 바꾸기: 화면은 이미 바뀌었으니 결과만 알린다
         return if msg.starts_with("오류") { (StatusCode::BAD_REQUEST, msg).into_response() } else { StatusCode::NO_CONTENT.into_response() };
     }
+    if headers.get("x-fragment").is_some() {
+        // 설정 화면 안에서 보낸 요청: 페이지를 옮기지 않고 선택지 관리 부분만 돌려준다
+        let html = blocking(&app, move |a| views::choices_fragment(a, &msg)).await;
+        return Html(html).into_response();
+    }
     let anchor = if field.chars().all(|c| c.is_ascii_alphanumeric()) { format!("choice-{field}") } else { "choices".into() };
     Redirect::to(&format!("/settings?choice={}#{anchor}", ewm_core_api::url_encode(&msg))).into_response()
 }
