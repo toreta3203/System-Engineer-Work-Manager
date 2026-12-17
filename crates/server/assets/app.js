@@ -289,3 +289,34 @@
   });
   window.addEventListener("popstate", function () { location.reload(); });
 })();
+
+// 화면 색상: 고르면 바로 미리 보이고, '적용'을 눌러야 저장된다
+(function () {
+  var form = document.querySelector("form.theme-picker");
+  if (!form) return;
+  var root = document.documentElement;
+  var reset = form.querySelector("[data-theme-reset]");
+  var state = form.querySelector("[data-theme-state]");
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var timer;
+  function val(name) { var r = form.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ""; }
+  function apply(theme, mode) {
+    if (!calm) { root.classList.add("theme-anim"); clearTimeout(timer); timer = setTimeout(function () { root.classList.remove("theme-anim"); }, 420); }
+    root.setAttribute("data-theme", theme);
+    root.setAttribute("data-mode", mode);
+    form.querySelectorAll(".tprev").forEach(function (p) { p.setAttribute("data-mode", mode); });
+    var nav = getComputedStyle(root).getPropertyValue("--nav").trim();
+    document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { if (nav) m.setAttribute("content", nav); });
+    var changed = theme !== form.dataset.savedTheme || mode !== form.dataset.savedMode;
+    if (reset) reset.hidden = !changed;
+    if (state) state.hidden = !changed;
+  }
+  form.addEventListener("change", function () { apply(val("theme"), val("mode")); });
+  if (reset) reset.addEventListener("click", function () {
+    var t = form.querySelector('input[name="theme"][value="' + form.dataset.savedTheme + '"]');
+    var m = form.querySelector('input[name="mode"][value="' + form.dataset.savedMode + '"]');
+    if (t) t.checked = true;
+    if (m) m.checked = true;
+    apply(form.dataset.savedTheme, form.dataset.savedMode);
+  });
+})();

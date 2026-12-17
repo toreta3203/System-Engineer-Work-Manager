@@ -36,6 +36,8 @@ pub struct App {
     pub choices: crate::choices::Choices,
     /// AI 정리 (OpenAI API 키·모델)
     pub ai: crate::ai::AiSettings,
+    /// 화면 색상 (설정 '화면 색상')
+    pub theme: crate::theme::ThemeStore,
     /// 시험용: 설정하면 실제 AI 대신 이것으로 정리한다
     pub polisher_override: Option<Arc<dyn ewm_core_api::TextPolisher>>,
     /// OneDrive 자동 정리 (설정에 `[organizer]` 가 있을 때)
@@ -84,9 +86,10 @@ impl App {
         let slack = crate::notify::Slack::new(&cfg.data_dir);
         let choices = crate::choices::Choices::new(&cfg.data_dir);
         let ai = crate::ai::AiSettings::new(&cfg.data_dir);
+        let theme = crate::theme::ThemeStore::new(&cfg.data_dir);
         // 끈 플러그인이면 주기 실행도 하지 않는다.
         let organizer = organizer.filter(|_| !cfg.plugins.disabled.iter().any(|d| d == ewm_plugin_organizer::ID));
-        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, choices, ai, polisher_override: None, organizer })
+        Ok(Self { cfg, config_path, store, indexer, registry, plugins, writer, calendars, slack, choices, ai, theme, polisher_override: None, organizer })
     }
 
     pub fn query(&self) -> &dyn Query {
@@ -108,6 +111,8 @@ pub fn router(app: Shared) -> Router {
         .route("/settings/slack", post(slack_settings))
         .route("/settings/choices", post(choice_settings))
         .route("/settings/ai", post(ai_settings))
+        .route("/settings/theme", post(theme_settings))
+        .route("/static/themes.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], crate::theme::css()).into_response() }))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/app.css", get(|| asset("text/css; charset=utf-8", include_str!("../assets/app.css"))))
         .route("/static/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../assets/app.js"))))
@@ -284,8 +289,9 @@ async fn settings(State(app): State<Shared>, Q(p): Q<BTreeMap<String, String>>) 
     let slack_msg = p.get("slack").cloned();
     let choice_msg = p.get("choice").cloned();
     let ai_msg = p.get("ai").cloned();
+    let theme_msg = p.get("theme").cloned();
     Html(
-        blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref(), choice_msg.as_deref(), ai_msg.as_deref()))
+        blocking(&app, move |a| views::settings(a, msg.as_deref(), slack_msg.as_deref(), choice_msg.as_deref(), ai_msg.as_deref(), theme_msg.as_deref()))
             .await,
     )
 }
@@ -402,6 +408,25 @@ async fn choice_settings(State(app): State<Shared>, headers: HeaderMap, Form(f):
     .await;
     let anchor = if field.chars().all(|c| c.is_ascii_alphanumeric()) { format!("choice-{field}") } else { "choices".into() };
     Redirect::to(&format!("/settings?choice={}#{anchor}", ewm_core_api::url_encode(&msg))).into_response()
+}
+
+#[derive(Deserialize)]
+struct ThemeForm {
+    theme: String,
+    #[serde(default)]
+    mode: String,
+}
+
+async fn theme_settings(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<ThemeForm>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "다른 사이트에서 보낸 요청은 받지 않습니다.").into_response();
+    }
+    let msg = blocking(&app, move |a| match a.theme.set(&f.theme, if f.mode.is_empty() { "system" } else { &f.mode }) {
+        Ok(c) => format!("'{}' 색상을 적용하였습니다", c.theme().name),
+        Err(e) => format!("오류: {e}"),
+    })
+    .await;
+    Redirect::to(&format!("/settings?theme={}#theme", ewm_core_api::url_encode(&msg))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -593,6 +618,32 @@ mod tests {
         let (s, b) = get(&app, "/manifest.webmanifest").await;
         assert_eq!(s, StatusCode::OK);
         assert!(b.contains("standalone"));
+    }
+
+    #[tokio::test]
+    async fn theme_pick_applies_everywhere() {
+        let (app, _d) = test_app();
+        let (_, b) = get(&app, "/").await;
+        assert!(b.contains(r#"data-theme="navy" data-mode="system""#), "기본 테마");
+        let (_, b) = get(&app, "/settings").await;
+        assert!(b.contains("화면 색상") && b.contains("포레스트 그린") && b.contains("사용 중"));
+
+        let (s, _, _) = post(&app, "/settings/theme", &[("theme", "forest"), ("mode", "dark")], Some("https://evil.example")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, loc, _) = post(&app, "/settings/theme", &[("theme", "forest"), ("mode", "dark")], Some("http://ewm.test")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert!(loc.starts_with("/settings?theme="), "{loc}");
+        let (_, b) = get(&app, "/p/docs").await;
+        assert!(b.contains(r#"data-theme="forest" data-mode="dark""#));
+        assert!(b.contains(r##"name="theme-color" content="#060c09""##), "어두운 사이드바 색");
+
+        let (_, loc, _) = post(&app, "/settings/theme", &[("theme", "neon"), ("mode", "dark")], Some("http://ewm.test")).await;
+        assert!(loc.contains(&ewm_core_api::url_encode("오류")), "{loc}");
+        assert_eq!(app.theme.get().theme, "forest", "잘못된 값은 저장하지 않는다");
+
+        let (s, css) = get(&app, "/static/themes.css").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(css.contains(r#"[data-theme="mono"][data-mode="system"]"#));
     }
 
     #[tokio::test]

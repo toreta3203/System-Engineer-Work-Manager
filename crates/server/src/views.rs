@@ -68,11 +68,20 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
     let settings_active = is_active(current, "/settings");
     html! {
         (DOCTYPE)
-        html lang="ko" {
+        @let tc = app.theme.get();
+        @let th = tc.theme();
+        html lang="ko" data-theme=(th.id) data-mode=(tc.mode) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="theme-color" content="#172554";
+                @match tc.mode.as_str() {
+                    "light" => meta name="theme-color" content=(th.light.nav);,
+                    "dark" => meta name="theme-color" content=(th.dark.nav);,
+                    _ => {
+                        meta name="theme-color" media="(prefers-color-scheme: light)" content=(th.light.nav);
+                        meta name="theme-color" media="(prefers-color-scheme: dark)" content=(th.dark.nav);
+                    }
+                }
                 meta name="apple-mobile-web-app-capable" content="yes";
                 meta name="mobile-web-app-capable" content="yes";
                 meta name="apple-mobile-web-app-status-bar-style" content="black-translucent";
@@ -81,6 +90,7 @@ pub fn layout(app: &App, current: &str, title: &str, body: Markup) -> String {
                 link rel="apple-touch-icon" href="/apple-touch-icon.png";
                 link rel="icon" href="/icons/icon-192.png";
                 link rel="stylesheet" href="/static/app.css";
+                link rel="stylesheet" href="/static/themes.css";
                 title { (title) " · 업무 관리" }
             }
             body {
@@ -616,10 +626,18 @@ pub fn not_found(app: &App) -> String {
     layout(app, "", "페이지 없음", html! { p.muted { "주소를 확인하십시오." } a.btn href="/" { "대시보드로" } })
 }
 
-pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choice_msg: Option<&str>, ai_msg: Option<&str>) -> String {
+pub fn settings(
+    app: &App,
+    cal_msg: Option<&str>,
+    slack_msg: Option<&str>,
+    choice_msg: Option<&str>,
+    ai_msg: Option<&str>,
+    theme_msg: Option<&str>,
+) -> String {
     let st = app.indexer.status();
     let now = unix_now();
     let body = html! {
+        (theme_section(app, theme_msg))
         h2.section { "원본 폴더" }
         @if app.cfg.sources.is_empty() {
             p.error { "설정 파일에 원본(sources)이 없습니다." }
@@ -751,6 +769,44 @@ pub fn settings(app: &App, cal_msg: Option<&str>, slack_msg: Option<&str>, choic
         p.lead { "원본 파일(Obsidian, Excel)은 읽기만 합니다. 검색 DB는 다시 만들 수 있습니다." }
     };
     layout(app, "/settings", "설정", body)
+}
+
+fn theme_section(app: &App, msg: Option<&str>) -> Markup {
+    let cur = app.theme.get();
+    html! {
+        h2.section #theme { "화면 색상" }
+        @if let Some(m) = msg { div.notice class=(if m.starts_with("오류") { "tone-critical" } else { "tone-ok" }) { (m) } }
+        form.theme-picker method="post" action="/settings/theme" data-saved-theme=(cur.theme) data-saved-mode=(cur.mode) {
+            div.theme-grid role="radiogroup" aria-label="색상 테마" {
+                @for t in crate::theme::THEMES {
+                    label.tcard {
+                        input type="radio" name="theme" value=(t.id) checked[t.id == cur.theme];
+                        @if t.id == cur.theme { span.saved { "사용 중" } }
+                        div.tprev data-theme=(t.id) data-mode=(cur.mode) aria-hidden="true" {
+                            div.tp-side { div.tp-brand {} div.tp-link.on {} div.tp-link {} div.tp-link {} }
+                            div.tp-main {
+                                div.tp-card { div.tp-title { "오늘 할 일" } div.tp-muted { "서버 점검 3건 · 회의 1건" } }
+                                div.tp-row { span.tp-btn { "저장" } span.tp-chip { "rhel" } }
+                            }
+                        }
+                        span.tname { (t.name) }
+                        span.tdesc { (t.desc) }
+                    }
+                }
+            }
+            div.mode-row role="radiogroup" aria-label="화면 밝기" {
+                span.mlabel { "밝기" }
+                @for (id, label) in crate::theme::MODES {
+                    label { input type="radio" name="mode" value=(id) checked[*id == cur.mode]; span.chip { (label) } }
+                }
+            }
+            div.theme-actions {
+                button.btn type="submit" { "적용" }
+                button.btn.secondary type="button" data-theme-reset hidden { "되돌리기" }
+                span.state data-theme-state hidden { "미리 보는 중입니다. 적용을 누르면 PC·폰 모두 바뀝니다." }
+            }
+        }
+    }
 }
 
 fn ai_section(app: &App, msg: Option<&str>) -> Markup {

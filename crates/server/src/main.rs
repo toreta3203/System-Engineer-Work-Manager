@@ -12,6 +12,7 @@ mod calendar;
 mod choices;
 mod markdown;
 mod notify;
+mod theme;
 mod views;
 
 use std::path::PathBuf;
