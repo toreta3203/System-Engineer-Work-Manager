@@ -33,6 +33,7 @@
         var b2 = box();
         t("사용 많은 순: 카드만 바뀜", ok2 && b2.getAttribute("data-sort") === "usage", b2 && b2.getAttribute("data-sort"));
 
+        var top2 = b2.getBoundingClientRect().top;
         var inp = b2.querySelector('.inline-add input[name="value"]');
         inp.value = "시험고객사ZZ";
         b2.querySelector(".inline-add button").click();
@@ -43,6 +44,7 @@
           var ni = b3.querySelector('.inline-add input[name="value"]');
           t("추가: 입력 칸 비고 포커스 유지", ni.value === "" && document.activeElement === ni);
           t("추가: 같은 페이지 (이동 없음)", window.__stay === "same-page" && !navigated);
+          t("추가: 카드 위치 그대로", Math.abs(b3.getBoundingClientRect().top - top2) < 1, b3.getBoundingClientRect().top + " vs " + top2);
           t("추가: 스크롤 유지", Math.abs(window.scrollY - y0) < 2, window.scrollY + " vs " + y0);
 
           chip.querySelector(".chip-x").click();

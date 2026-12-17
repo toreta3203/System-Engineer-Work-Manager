@@ -17,6 +17,7 @@
     var form = document.querySelector('form[action="/a/todo-add"]');
     var inp = form.querySelector('input[name="text"]');
     inp.focus();
+    var y0 = window.scrollY, f0 = form.getBoundingClientRect().top;
     inp.value = "시험 할 일 하나";
     form.querySelector('button[type="submit"]').click();
     wait(function () { return titles().indexOf("시험 할 일 하나") >= 0; }, function (ok) {
@@ -24,6 +25,8 @@
       t("추가: 같은 페이지 (이동 없음)", window.__stay === "same-page" && !navigated);
       var ni = document.querySelector('form[action="/a/todo-add"] input[name="text"]');
       t("추가: 입력 칸 비고 포커스 유지", ni && ni.value === "" && document.activeElement === ni, ni && ni.value);
+      var nf = document.querySelector('form[action="/a/todo-add"]');
+      t("추가: 스크롤·입력 양식 위치 그대로", window.scrollY === y0 && Math.abs(nf.getBoundingClientRect().top - f0) < 1, window.scrollY + "/" + nf.getBoundingClientRect().top + " vs " + y0 + "/" + f0);
       t("추가: 주소에 안내 문구 남지 않음", location.search.indexOf("msg=") < 0, location.href);
       var cnt = document.querySelector('.segctl .seg.on .cnt');
       t("추가: 개수 갱신", cnt && cnt.textContent.trim() === "1", cnt && cnt.textContent);
