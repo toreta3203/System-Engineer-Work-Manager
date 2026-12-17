@@ -820,3 +820,6 @@ input::placeholder, textarea::placeholder,
   letter-spacing: normal; color: var(--muted); opacity: .8;
 }
 input { text-overflow: ellipsis; }
+
+/* 본문 내용 뒤에 오는 버튼 줄은 위 내용과 띄운다 (예시: 정리 실행 결과 아래의 승인 대기·검토함·현황). */
+[data-layout="ide"] .actions:not(:first-child), .actions:not(:first-child) { margin-top: 16px; }
