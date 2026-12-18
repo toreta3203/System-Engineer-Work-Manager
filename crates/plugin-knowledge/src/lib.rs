@@ -47,6 +47,7 @@ impl Plugin for KnowledgePlugin {
         reg.add_page("commands", Box::new(CommandsPage));
         reg.add_dashboard_card(10, Box::new(DocCountCard));
         reg.add_dashboard_card(11, Box::new(CommandCountCard));
+        reg.add_dashboard_card(12, Box::new(WorkDocCountCard));
         reg.add_dashboard_card(30, Box::new(RecentDocsCard));
     }
 }
@@ -494,6 +495,25 @@ impl DashboardCardProvider for DocCountCard {
     }
 }
 
+/// 작업 문서 개수 (진행 중인 문서가 있으면 함께)
+struct WorkDocCountCard;
+impl DashboardCardProvider for WorkDocCountCard {
+    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
+        let all = q.list(&ListFilter { kind: Some("workdoc".into()), ..Default::default() }, ListOrder::RecentlyUpdated, 5000)?;
+        Ok(Card {
+            title: "작업 문서".into(),
+            content: CardContent::Stat { value: all.len().to_string(), label: work_count_label(&all) },
+            href: Some("/p/workdocs".into()),
+            tone: None,
+        })
+    }
+}
+
+fn work_count_label(all: &[RecordSummary]) -> String {
+    let doing = all.iter().filter(|r| r.fields.get("status").is_some_and(|s| s.trim() == "진행 중")).count();
+    if doing > 0 { format!("개 문서 · 진행 중 {doing}") } else { "개 문서".into() }
+}
+
 struct CommandCountCard;
 impl DashboardCardProvider for CommandCountCard {
     fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
@@ -545,6 +565,21 @@ mod tests {
     }
 
     #[test]
+    fn work_count_label_shows_in_progress() {
+        let rec = |st: &str| RecordSummary {
+            uid: "u".into(),
+            kind: "workdoc".into(),
+            title: "t".into(),
+            tags: vec![],
+            fields: [("status".to_string(), st.to_string())].into_iter().collect(),
+            source: SourceRef { source_id: "v".into(), path: "a.md".into(), location: None },
+            updated_at: 0,
+        };
+        assert_eq!(work_count_label(&[rec("계획"), rec("완료")]), "개 문서");
+        assert_eq!(work_count_label(&[rec("진행 중"), rec("계획"), rec(" 진행 중 ")]), "개 문서 · 진행 중 2");
+    }
+
+    #[test]
     fn registers_menu_pages_and_kinds() {
         let mut reg = Registry::default();
         KnowledgePlugin.register(&mut reg);
@@ -552,7 +587,7 @@ mod tests {
         assert!(reg.pages.contains_key("doc"));
         assert!(reg.pages.contains_key("commands"));
         assert_eq!(reg.kind("doc").unwrap().detail_href, "/p/doc?uid={uid}");
-        assert_eq!(reg.dashboard_cards.len(), 3);
+        assert_eq!(reg.dashboard_cards.len(), 4);
         assert_eq!(reg.menus[1].path, "/p/workdocs");
         assert!(reg.pages.contains_key("workdocs"));
         assert_eq!(reg.kind("workdoc").unwrap().label, "작업 문서");

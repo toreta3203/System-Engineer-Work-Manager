@@ -88,7 +88,6 @@ impl Plugin for TablesPlugin {
         reg.add_page("history", Box::new(history::HistoryPage));
         reg.add_action("row-new", Box::new(RowNew));
         reg.add_action("row-edit", Box::new(RowEdit));
-        reg.add_dashboard_card(12, Box::new(DeviceCountCard));
         reg.add_dashboard_card(20, Box::new(UpcomingCard));
         reg.add_dashboard_card(21, Box::new(NextWeekCard));
         reg.add_dashboard_card(31, Box::new(RecentIncidentCard));
@@ -762,18 +761,6 @@ impl DashboardCardProvider for NextWeekCard {
             title: format!("다음 주 작업 · {}~{} · {}건", short_date(&mon), short_date(&sun), rows.len()),
             content: if items.is_empty() { CardContent::Text("다음 주 작업이 없습니다.".into()) } else { CardContent::Timeline(items) },
             href: Some("/p/t-schedule".into()),
-            tone: None,
-        })
-    }
-}
-
-struct DeviceCountCard;
-impl DashboardCardProvider for DeviceCountCard {
-    fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
-        Ok(Card {
-            title: "장비".into(),
-            content: CardContent::Stat { value: q.count(Some("device"))?.to_string(), label: "대 등록".into() },
-            href: Some("/p/t-device".into()),
             tone: None,
         })
     }
