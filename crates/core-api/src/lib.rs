@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 /// - 1.4: 입력 칸 묶음 `FieldKind::Group` (접고 펴는 토글), 걸러 보이는 선택지 `FieldKind::Choices`,
 ///        `ActionCtx::choices` (설정에서 관리하는 칸별 선택지)
 /// - 1.5: 다른 값을 보내는 저장 버튼 `FieldKind::Submit`, 문서 다듬기 `TextPolisher` (`ActionCtx::polisher`)
-pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 5 };
+/// - 1.6: 묶음 안의 작은 묶음 `FieldKind::SubGroup`
+pub const CORE_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 6 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersion {
@@ -332,6 +333,9 @@ pub enum FieldKind {
     /// 묶음 시작 (1.4). 이 칸부터 다음 묶음 전까지를 접고 펴는 토글로 묶는다. 제목은 `label`, 값은 보내지 않는다.
     /// `true` 면 처음에 펼쳐 둔다. 안의 칸에 내용이 있으면 제목 옆에 '작성됨'이 보인다.
     Group(bool),
+    /// 묶음 안의 작은 묶음 (1.6). 바로 앞 `Group` 안에 들어가며, 다음 `SubGroup`·`Group` 전까지를 접고 편다.
+    /// `true` 면 처음에 펼쳐 둔다.
+    SubGroup(bool),
     /// 직접 입력하면서 아래에 일치하는 선택지가 걸러져 보이는 칸 (1.4). 목록에 없는 값도 그대로 쓸 수 있다.
     /// `multi` 면 쉼표로 여러 개 (태그).
     Choices { options: Vec<String>, multi: bool },

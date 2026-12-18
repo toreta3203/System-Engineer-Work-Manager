@@ -8,6 +8,16 @@
     var titles = Array.prototype.map.call(form.querySelectorAll("details.fgroup > summary .fgroup-title"), function (e) { return e.textContent.trim(); });
     t("작업 계획서 → 사전 작업 … → 작업 진행 내용 → 특이 사항 순서",
       titles.indexOf("작업 계획서") >= 0 && titles.indexOf("작업 계획서") < titles.indexOf("사전 작업") && titles.indexOf("확인 및 점검") < titles.indexOf("작업 진행 내용") && titles.indexOf("작업 진행 내용") < titles.indexOf("특이 사항"), titles.join(","));
+    function grp(name) { return Array.prototype.filter.call(form.querySelectorAll("details.fgroup"), function (d) { return d.querySelector(":scope > summary .fgroup-title").textContent.trim() === name; })[0]; }
+    var pg = grp("작업 계획서");
+    t("사전 작업·작업 내용·확인 및 점검은 작업 계획서 카드 안", ["사전 작업", "작업 내용", "확인 및 점검"].every(function (n) { var d = grp(n); return d && d.classList.contains("fsub") && d.parentElement.closest("details.fgroup") === pg; }));
+    t("작업 진행 내용·특이 사항은 따로 카드", ["작업 진행 내용", "특이 사항"].every(function (n) { var d = grp(n); return d && !d.classList.contains("fsub") && !d.parentElement.closest("details.fgroup"); }));
+    t("안쪽 묶음은 그림자 없음", getComputedStyle(grp("사전 작업")).boxShadow === "none", getComputedStyle(grp("사전 작업")).boxShadow);
+    var sub = grp("사전 작업"), ta = sub.querySelector("textarea");
+    ta.value = "점검"; ta.dispatchEvent(new Event("input", { bubbles: true }));
+    t("안쪽 묶음에 쓰면 '작성됨' (안쪽·바깥 둘 다)", !sub.querySelector(":scope > summary .filled").hidden && !pg.querySelector(":scope > summary .filled").hidden);
+    ta.value = ""; ta.dispatchEvent(new Event("input", { bubbles: true }));
+    sub.open = false; t("안쪽 묶음 접기", !sub.open && pg.open); sub.open = true;
     var plan = form.querySelector('[name="prop_plan_format"]'), log = form.querySelector('[name="prop_log_format"]');
     t("기본: 계획서 체크리스트형, 진행 내용 간단 메모형", plan.value === "checklist" && log.value === "memo", plan.value + "/" + log.value);
 

@@ -68,7 +68,7 @@ fn format_select(name: &str, label: &str, value: &str, default: &str, help: &str
 /// 작업 계획서 묶음 (작성 방식 고르기)
 fn plan_group(get: &dyn Fn(&str) -> String) -> Vec<FormField> {
     vec![
-        group("작업 계획서", true).help("사전 작업, 작업 내용, 확인 및 점검 칸이 작업 계획서입니다."),
+        group("작업 계획서", true).help("사전 작업, 작업 내용, 확인 및 점검이 작업 계획서입니다."),
         format_select("prop_plan_format", "작업 계획서 작성 방식", &get("prop_plan_format"), "checklist", "체크리스트형은 한 줄이 체크 항목 하나가 됩니다. 바꾸면 아래 세 칸의 내용도 함께 바뀝니다."),
     ]
 }
@@ -344,6 +344,11 @@ fn field_kind(opts: &BTreeMap<&'static str, Vec<String>>, key: &str) -> FieldKin
 
 fn group(label: &str, open: bool) -> FormField {
     FormField::new(&format!("_g_{label}"), label, FieldKind::Group(open))
+}
+
+/// 작업 계획서 안의 작은 묶음 (사전 작업·작업 내용·확인 및 점검)
+fn sub_group(label: &str, open: bool) -> FormField {
+    FormField::new(&format!("_g_{label}"), label, FieldKind::SubGroup(open))
 }
 
 /// 기본 정보·속성 칸 (새 문서와 고치기가 같이 쓴다).
@@ -1049,7 +1054,11 @@ impl WorkNew {
             if i == 0 {
                 fields.extend(plan_group(&get));
             }
-            fields.push(group(sec.0, i < WORK_CHECKLISTS || i == WORK_LOG));
+            if i < WORK_CHECKLISTS {
+                fields.push(sub_group(sec.0, true));
+            } else {
+                fields.push(group(sec.0, i == WORK_LOG));
+            }
             if i == WORK_LOG {
                 fields.push(log_select(&get));
             }
@@ -1306,13 +1315,23 @@ impl DocEdit {
             tpl.iter().find(|(name, ..)| b == *name)
         };
         let mut plan_shown = false;
+        // 지금 열려 있는 큰 묶음이 작업 계획서인가 (그렇다면 계획서 섹션은 그 안에 넣는다)
+        let mut in_plan = false;
         for (i, (h, _, content)) in parts.sections.iter().enumerate() {
             let idx = if work { work_section_index(h) } else { None };
-            if idx.is_some_and(|x| x < WORK_CHECKLISTS) && !plan_shown {
+            let plan_sec = idx.is_some_and(|x| x < WORK_CHECKLISTS);
+            if plan_sec && !plan_shown {
                 fields.extend(plan_group(&get));
                 plan_shown = true;
+                in_plan = true;
             }
-            fields.push(group(h, i == 0 || (work && (is_checklist_heading(h) || idx == Some(WORK_LOG)))));
+            let open = i == 0 || (work && (is_checklist_heading(h) || idx == Some(WORK_LOG)));
+            if plan_sec && in_plan {
+                fields.push(sub_group(h, open));
+            } else {
+                fields.push(group(h, open));
+                in_plan = false;
+            }
             if idx == Some(WORK_LOG) {
                 fields.push(log_select(&get));
             }
@@ -1324,11 +1343,19 @@ impl DocEdit {
                 continue;
             }
             let h = tpl_heading(work, t);
-            if work && t < WORK_CHECKLISTS && !plan_shown {
+            let plan_sec = work && t < WORK_CHECKLISTS;
+            if plan_sec && !plan_shown {
                 fields.extend(plan_group(&get));
                 plan_shown = true;
+                in_plan = true;
             }
-            fields.push(group(&format!("{h} · 추가"), work && t == WORK_LOG).help("내용을 입력하면 문서 끝에 이 섹션이 추가됩니다."));
+            let help = "내용을 입력하면 문서 끝에 이 섹션이 추가됩니다.";
+            if plan_sec && in_plan {
+                fields.push(sub_group(&format!("{h} · 추가"), false).help(help));
+            } else {
+                fields.push(group(&format!("{h} · 추가"), work && t == WORK_LOG).help(help));
+                in_plan = false;
+            }
             if work && t == WORK_LOG {
                 fields.push(log_select(&get));
             }

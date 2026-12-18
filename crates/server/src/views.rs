@@ -748,7 +748,7 @@ fn form(f: &Form) -> Markup {
         }
     }
     // 긴 양식(묶음·여러 줄 칸·입력 칸 6개 이상)만 저장 버튼 줄을 아래에 고정한다.
-    let visible: Vec<&FormField> = f.fields.iter().filter(|fd| !matches!(fd.kind, FieldKind::Hidden | FieldKind::Submit(_) | FieldKind::Group(_))).collect();
+    let visible: Vec<&FormField> = f.fields.iter().filter(|fd| !matches!(fd.kind, FieldKind::Hidden | FieldKind::Submit(_) | FieldKind::Group(_) | FieldKind::SubGroup(_))).collect();
     let long = groups.len() > 1
         || !extra.is_empty()
         || visible.len() >= 6
@@ -771,11 +771,11 @@ fn form(f: &Form) -> Markup {
                             }
                             div.fgroup-body {
                                 @if let Some(h) = &g.help { p.hint hidden { (h) } }
-                                @for fd in fields { (form_field(fd)) }
+                                (group_fields(fields))
                             }
                         }
                     },
-                    None => { @for fd in fields { (form_field(fd)) } },
+                    None => { (group_fields(fields)) },
                 }
             }
             div.actions.form-actions.sticky[long] {
@@ -793,6 +793,41 @@ fn form(f: &Form) -> Markup {
                 }
                 @if let Some(c) = &f.cancel { a.btn.secondary href=(c) { "취소" } }
                 @if extra.iter().any(|b| b.name == "stay") { span.save-status role="status" aria-live="polite" {} }
+            }
+        }
+    }
+}
+
+/// 묶음 안의 칸: `SubGroup` 부터 다음 `SubGroup` 전까지를 안쪽 토글로 묶는다.
+fn group_fields(fields: &[&FormField]) -> Markup {
+    let mut parts: Vec<(Option<&FormField>, Vec<&FormField>)> = vec![(None, Vec::new())];
+    for fd in fields {
+        if matches!(fd.kind, FieldKind::SubGroup(_)) {
+            parts.push((Some(fd), Vec::new()));
+        } else {
+            parts.last_mut().unwrap().1.push(fd);
+        }
+    }
+    html! {
+        @for (head, list) in &parts {
+            @match head {
+                Some(g) => {
+                    @let open = matches!(g.kind, FieldKind::SubGroup(true));
+                    @let filled = list.iter().any(|fd| fd.kind != FieldKind::Hidden && !fd.name.ends_with("_format") && !fd.value.trim().is_empty());
+                    details.fgroup.fsub open[open] {
+                        summary {
+                            span.fgroup-title { (g.label) }
+                            @if let Some(h) = &g.help { (info_button(h)) }
+                            span.filled hidden[!filled] { "작성됨" }
+                            span.chev aria-hidden="true" {}
+                        }
+                        div.fgroup-body {
+                            @if let Some(h) = &g.help { p.hint hidden { (h) } }
+                            @for fd in list { (form_field(fd)) }
+                        }
+                    }
+                },
+                None => { @for fd in list { (form_field(fd)) } },
             }
         }
     }
@@ -867,7 +902,7 @@ fn form_field(fd: &FormField) -> Markup {
                         @for (v, l) in opts { option value=(v) selected[*v == fd.value] { (l) } }
                     },
                     FieldKind::Choices { options, multi } => (combo(fd, options, *multi)),
-                    FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) | FieldKind::Submit(_) => {},
+                    FieldKind::Hidden | FieldKind::Checkbox | FieldKind::Group(_) | FieldKind::SubGroup(_) | FieldKind::Submit(_) => {},
                 }
                 @if let Some(h) = &fd.help {
                     // 제목이 없는 칸(본문 섹션 등)은 설명을 숨기지 않고 짧게 보인다
