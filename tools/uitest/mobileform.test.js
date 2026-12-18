@@ -24,6 +24,14 @@
     t("[저장 후 계속 작성] 보임", stay && stay.getBoundingClientRect().width > 60 && stay.getBoundingClientRect().height >= 36);
     var r = stay.getBoundingClientRect();
     t("버튼이 화면 밖으로 넘치지 않음", r.right <= window.innerWidth + 1, r.right + " / " + window.innerWidth);
+    var btns = Array.prototype.slice.call(bar.querySelectorAll(".btn"));
+    function by(txt) { return btns.filter(function (x) { return x.textContent.trim() === txt; })[0]; }
+    var c = by("취소"), sv = by("바로 저장"), sy = by("저장 후 계속 작성"), ai = by("AI 정리 요청");
+    var rc = c.getBoundingClientRect(), rs = sv.getBoundingClientRect(), ry = sy.getBoundingClientRect(), ra = ai.getBoundingClientRect();
+    t("세 버튼이 한 줄 (취소·바로 저장·저장 후 계속 작성)", Math.abs(rc.top - rs.top) < 1 && Math.abs(rs.top - ry.top) < 1 && rc.left < rs.left && rs.left < ry.left, [rc.top, rs.top, ry.top].join(","));
+    t("세 버튼 폭이 같음", Math.abs(rc.width - rs.width) < 1 && Math.abs(rs.width - ry.width) < 1, [rc.width, rs.width, ry.width].join(","));
+    t("세 버튼을 합치면 AI 정리 요청 폭", Math.abs(rc.left - ra.left) < 1 && Math.abs(ry.right - ra.right) < 1 && ra.top > ry.top, [rc.left, ry.right, ra.left, ra.right].join(","));
+    t("버튼 글자가 잘리지 않음", [c, sv, sy].every(function (x) { return x.scrollWidth <= x.clientWidth + 1; }), [c, sv, sy].map(function (x) { return x.scrollWidth + "/" + x.clientWidth; }).join(" "));
   } catch (e) {
     t("예외", false, String(e));
   }
