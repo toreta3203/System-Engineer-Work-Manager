@@ -27,7 +27,7 @@ impl Plugin for KnowledgePlugin {
             detail_href: "/p/doc?uid={uid}".into(),
             search_tab: true,
         });
-        reg.add_menu(MenuItem { title: "작업 문서".into(), path: "/p/workdocs".into(), order: 21, mobile_tab: false });
+        reg.add_menu(MenuItem { title: "작업 문서".into(), path: "/p/workdocs".into(), order: 21, mobile_tab: true });
         reg.add_kind(KindInfo {
             kind: "workdoc".into(),
             label: "작업 문서".into(),

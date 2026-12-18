@@ -28,6 +28,7 @@ if [ -x "${EWM_BIN:-}" ]; then
   "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/picker.test.js"
   "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/staysave.test.js"
   UITEST_WIDTH=390 "$BIN" "http://127.0.0.1:8099/a/work-new" "$DIR/mobileform.test.js"
+  UITEST_WIDTH=375 "$BIN" "http://127.0.0.1:8099/p/workdocs" "$DIR/tabbar.test.js"
 else
   echo "(선택지 관리 시험은 EWM_BIN=target/debug/ewm 을 주면 시험용 서버로 돌립니다)"
 fi
