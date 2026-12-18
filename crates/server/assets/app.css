@@ -1023,3 +1023,9 @@ details.fgroup.fsub .field textarea { background: var(--bg); }
   details.fgroup.fsub > .fgroup-body { padding: 0 10px 2px; }
   details.fgroup:has(> .fgroup-body > details.fsub) > .fgroup-body { padding-left: 10px; padding-right: 10px; }
 }
+
+/* 작업 문서 보기: 작업 계획서 안의 사전 작업·작업 내용·확인 및 점검 */
+details.dsec.dsub, [data-layout="ide"] details.dsec.dsub { border: 0; background: var(--fill-1, color-mix(in srgb, var(--text) 4%, transparent)); border-radius: 10px; margin: 0 0 8px; padding: 0 12px; }
+details.dsec.dsub > summary h2 { font-size: 16px; margin: 10px 0; }
+details.dsec.dsub > .dsec-body { padding: 0 0 6px; }
+details.dsec.dplan > .dsec-body { padding: 0 0 6px; }

@@ -383,6 +383,36 @@
       d.appendChild(body);
       all.push(d);
     });
+    // 작업 문서: 사전 작업·작업 내용·확인 및 점검(예전 이름 작업 전/중/후)을 '작업 계획서' 묶음 안에 넣는다
+    if (document.querySelector('.pageacts a[href="/p/workdocs"]')) {
+      var PLAN_NAMES = ["사전 작업", "작업 내용", "확인 및 점검", "작업 전", "작업 중", "작업 후"];
+      var isPlan = function (d) {
+        var t = d.querySelector(":scope > summary h2").textContent.trim().replace(/^\d+(\.\d+)*\.?\s*/, "");
+        return PLAN_NAMES.some(function (n) { return t === n || t.indexOf(n + " ") === 0; });
+      };
+      var start = all.findIndex(isPlan);
+      if (start >= 0) {
+        var end = start;
+        while (end + 1 < all.length && isPlan(all[end + 1])) end++;
+        var run = all.slice(start, end + 1);
+        var p = document.createElement("details");
+        p.className = "dsec dplan";
+        var ps = document.createElement("summary");
+        var ph = document.createElement("h2");
+        ph.textContent = "작업 계획서";
+        var pc = document.createElement("span");
+        pc.className = "chev"; pc.setAttribute("aria-hidden", "true");
+        ps.appendChild(ph); ps.appendChild(pc);
+        var pb = document.createElement("div");
+        pb.className = "dsec-body";
+        md.insertBefore(p, run[0]);
+        p.appendChild(ps); p.appendChild(pb);
+        run.forEach(function (d) { d.classList.add("dsub"); pb.appendChild(d); });
+        p.open = run.some(function (d) { return d.open; });
+        if (narrow && p.open) run.forEach(function (d) { d.open = true; });
+        all.splice(start, 0, p);
+      }
+    }
     var bar = document.createElement("div");
     bar.className = "dsec-bar";
     [["모두 펼치기", true], ["모두 접기", false]].forEach(function (x) {
