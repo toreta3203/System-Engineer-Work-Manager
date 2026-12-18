@@ -79,11 +79,98 @@
     });
   });
 
+  // --- 저장 후 계속 작성: 화면 이동 없이 저장하고 그대로 이어서 쓴다
+  var STAY_KEY = "ewm-stay";
+  function fieldNames(form) {
+    return Array.prototype.map.call(form.querySelectorAll("input[name], textarea[name], select[name]"), function (e) { return e.name; })
+      .filter(function (n) { return n !== "version" && n !== "stay"; }).sort().join("|");
+  }
+  function stripSaved(u) {
+    u.searchParams.delete("saved");
+    history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+  }
+  function staySave(f, b) {
+    if (f.__saving) return;
+    if (!window.fetch || !window.DOMParser || !window.URLSearchParams) {
+      var h = document.createElement("input"); h.type = "hidden"; h.name = b.name; h.value = b.value; f.appendChild(h); f.submit(); return;
+    }
+    f.__saving = true;
+    var st = f.querySelector(".save-status"), label = b.textContent;
+    b.disabled = true; b.classList.add("is-busy"); b.textContent = b.getAttribute("data-busy") || "저장 중…";
+    if (st) st.textContent = "";
+    var fd = new FormData(f); fd.set(b.name, b.value);
+    var snap = {};
+    f.querySelectorAll("textarea[name]").forEach(function (t) { snap[t.name] = t.value; });
+    function done() { f.__saving = false; b.disabled = false; b.classList.remove("is-busy"); b.textContent = label; }
+    fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin" })
+      .then(function (r) { return r.text().then(function (html) { return { r: r, html: html }; }); })
+      .then(function (x) {
+        var u = new URL(x.r.url, location.href), t = u.searchParams.get("saved");
+        var nf = new DOMParser().parseFromString(x.html, "text/html").querySelector("main form.form");
+        if (!x.r.ok || !x.r.redirected || !t || !nf) {
+          // 입력 오류·충돌 화면: 평소처럼 그 화면으로 간다 (저장은 일어나지 않았다)
+          var h = document.createElement("input"); h.type = "hidden"; h.name = b.name; h.value = b.value; f.appendChild(h);
+          f.submit();
+          return;
+        }
+        if (f.getAttribute("action") === nf.getAttribute("action") && fieldNames(f) === fieldNames(nf)) {
+          // 같은 양식: 새 버전만 받고, 저장 중에 손대지 않은 칸은 서버가 정리한 값으로 맞춘다
+          var nv = nf.querySelector("input[name=version]"), v = f.querySelector("input[name=version]");
+          if (nv && v) v.value = nv.value;
+          nf.querySelectorAll("textarea[name]").forEach(function (nt) {
+            var el = f.querySelector('textarea[name="' + CSS.escape(nt.name) + '"]');
+            if (el && el.value === snap[nt.name] && el.value !== nt.value) el.value = nt.value;
+          });
+          stripSaved(u);
+          done();
+          if (st) st.textContent = "저장됨 " + t;
+        } else {
+          // 새 문서·새 섹션: 수정 화면으로 옮기되 펼친 묶음과 위치를 그대로 둔다
+          var open = [];
+          document.querySelectorAll("details.fgroup").forEach(function (d) {
+            var s = d.querySelector(".fgroup-title");
+            if (d.open && s) open.push(s.textContent.replace(/ · 추가$/, ""));
+          });
+          try { sessionStorage.setItem(STAY_KEY, JSON.stringify({ u: u.pathname + u.search, y: window.scrollY, open: open, t: t })); } catch (e) {}
+          location.replace(u.href);
+        }
+      })
+      .catch(function () { done(); if (st) st.textContent = "저장하지 못하였습니다. 다시 시도하십시오."; });
+  }
+  (function () {
+    var raw = null;
+    try { raw = sessionStorage.getItem(STAY_KEY); sessionStorage.removeItem(STAY_KEY); } catch (e) {}
+    var stay = null;
+    try { stay = raw && JSON.parse(raw); } catch (e) {}
+    var here = new URL(location.href);
+    if (stay && stay.u === here.pathname + here.search) {
+      document.querySelectorAll("details.fgroup").forEach(function (d) {
+        var s = d.querySelector(".fgroup-title");
+        if (s) d.open = stay.open.indexOf(s.textContent.replace(/ · 추가$/, "")) >= 0;
+      });
+      window.scrollTo(0, stay.y || 0);
+      var st = document.querySelector("form.form .save-status");
+      if (st) st.textContent = "저장됨 " + stay.t;
+      var nb = document.querySelector("main .notice.tone-ok");
+      if (nb && /^저장됨/.test(nb.textContent.trim())) nb.remove();
+    }
+    if (here.searchParams.has("saved") && document.querySelector("form.form .save-status")) stripSaved(here);
+  })();
+  // Ctrl/⌘+S: 저장 후 계속 작성
+  document.addEventListener("keydown", function (ev) {
+    if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey || (ev.key !== "s" && ev.key !== "S")) return;
+    var b = document.querySelector("form.form button[data-stay]");
+    if (!b) return;
+    ev.preventDefault();
+    b.click();
+  });
+
   // 저장 버튼 두 번 누름 방지
   document.querySelectorAll("form.form").forEach(function (f) {
     f.addEventListener("submit", function (ev) {
       var b = ev.submitter || f.querySelector('button[type="submit"]');
       if (!b) return;
+      if (b.hasAttribute("data-stay")) { ev.preventDefault(); staySave(f, b); return; }
       var busy = b.getAttribute("data-busy") || "저장 중…";
       // 누른 버튼의 name=value 가 함께 가도록, 끄기 전에 숨은 칸으로 옮긴다
       if (b.name) {

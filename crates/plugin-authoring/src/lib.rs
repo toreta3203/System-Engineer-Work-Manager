@@ -746,6 +746,26 @@ pub fn apply_edit(original: &str, input: &EditInput, today: &str) -> Option<Stri
 const STEP: &str = "_step";
 const POLISHED: &str = "_polished";
 
+/// 저장한 뒤 수정 화면에 머문다 (페이지 이동 없이 이어서 작성).
+fn stay_button() -> FormField {
+    FormField::new("stay", "저장 후 계속 작성", FieldKind::Submit("1".into())).help("저장 중…")
+}
+
+fn wants_stay(form: &Params) -> bool {
+    form.get("stay").is_some_and(|v| v == "1")
+}
+
+/// 한국 시각 HH:MM
+fn hhmm() -> String {
+    let s = (unix_now() + 9 * 3600).rem_euclid(86_400);
+    format!("{:02}:{:02}", s / 3600, s % 3600 / 60)
+}
+
+/// 저장 후 계속 작성: 같은 문서의 수정 화면으로, 저장 시각을 붙여 보낸다.
+fn stay_url(uid: &str, raw: bool) -> String {
+    format!("{}&saved={}", edit_url(uid, raw), url_encode(&hhmm()))
+}
+
 fn ai_button() -> FormField {
     FormField::new(STEP, "AI 정리 요청", FieldKind::Submit("ai".into())).help("AI 정리 중… (최대 2분)")
 }
@@ -1035,6 +1055,7 @@ impl WorkNew {
             }
             fields.push(section_field(&name, Some(sec), get(&name)));
         }
+        fields.push(stay_button());
         fields.push(ai_button());
         let mut blocks: Vec<Block> = msg.into_iter().collect();
         blocks.push(Block::Text(format!("'{}/' 폴더에 '고객사_프로젝트_작업명_작업일.md' 이름으로 저장됩니다. 비어 있는 항목은 빠집니다.", work_folder(&src))));
@@ -1093,6 +1114,7 @@ impl ActionProvider for WorkNew {
             }
         };
         match res {
+            Ok(_) if wants_stay(form) => Ok(ActionResult::Saved { redirect: stay_url(&format!("doc:{rel}"), false) }),
             Ok(_) => Ok(ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&format!("doc:{rel}"))) }),
             Err(WriteError::AlreadyExists(_)) => Ok(ActionResult::Page(self.page(
                 ctx,
@@ -1220,6 +1242,7 @@ impl DocEdit {
                 FormField::new("content", "문서 전체 (속성 포함)", FieldKind::Code(28))
                     .value(content)
                     .help("저장 시 수정 전 내용은 Mac mini에 백업됩니다."),
+                stay_button(),
                 ai_button(),
             ],
             submit: "저장".into(),
@@ -1316,6 +1339,7 @@ impl DocEdit {
         fields.push(FormField::new("na", "", FieldKind::Hidden).value(added.to_string()));
         fields.push(group("기타 (첫 섹션 앞 내용)", false).help("문서 제목(#)과 첫 번째 섹션(##) 사이의 내용입니다. 양식에 없는 내용도 이곳에서 그대로 보존됩니다."));
         fields.push(section_field("pre", None, pick("pre", parts.pre.clone())));
+        fields.push(stay_button());
         fields.push(ai_button());
         Ok(PageView {
             title: format!("문서 수정: {title}"),
@@ -1388,10 +1412,15 @@ impl ActionProvider for DocEdit {
         };
         let (data, version) = ctx.writer.read(&rec.source.source_id, &rec.source.path).map_err(err)?;
         let text = String::from_utf8_lossy(&data);
+        // 저장 후 계속 작성으로 돌아온 화면: 저장 시각을 알린다
+        let saved = params
+            .get("saved")
+            .filter(|t| t.len() == 5 && t.chars().all(|c| c.is_ascii_digit() || c == ':'))
+            .map(|t| notice("ok", format!("저장됨 {t} · 이어서 작성할 수 있습니다.")));
         if params.get("raw").is_some_and(|v| v == "1") {
-            return Ok(self.raw_page(&rec.title, &uid, &version, &text, vec![], vec![]));
+            return Ok(self.raw_page(&rec.title, &uid, &version, &text, saved.into_iter().collect(), vec![]));
         }
-        self.section_page(ctx, rec.kind == "workdoc", &rec.title, &uid, &version, &text, None, None)
+        self.section_page(ctx, rec.kind == "workdoc", &rec.title, &uid, &version, &text, None, saved)
     }
 
     fn submit(&self, ctx: &ActionCtx, form: &Params) -> Result<ActionResult, QueryError> {
@@ -1404,7 +1433,11 @@ impl ActionProvider for DocEdit {
             }));
         };
         let (sid, path) = (&rec.source.source_id, &rec.source.path);
-        let saved = || ActionResult::Saved { redirect: format!("/p/doc?uid={}", url_encode(&uid)) };
+        let stay = wants_stay(form);
+        let raw_form = form.contains_key("content") && !form.contains_key("n");
+        let saved = || ActionResult::Saved {
+            redirect: if stay { stay_url(&uid, raw_form) } else { format!("/p/doc?uid={}", url_encode(&uid)) },
+        };
         let conflict_msg = || {
             notice(
                 "warning",
@@ -1566,6 +1599,20 @@ impl DashboardCardProvider for QuickWriteCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stay_redirects_to_edit_with_time() {
+        let t = hhmm();
+        assert_eq!(t.len(), 5);
+        assert!(t.as_bytes()[2] == b':' && t[..2].parse::<u32>().unwrap() < 24 && t[3..].parse::<u32>().unwrap() < 60);
+        let u = stay_url("doc:작업/a b.md", false);
+        assert!(u.starts_with("/a/doc-edit?uid=") && u.contains("&saved=") && !u.contains("raw=1"), "{u}");
+        assert!(stay_url("doc:x.md", true).contains("&raw=1&saved="));
+        let mut f = Params::new();
+        assert!(!wants_stay(&f));
+        f.insert("stay".into(), "1".into());
+        assert!(wants_stay(&f));
+    }
 
     const SAMPLE: &str = "---\ntitle: \"[테스트] 커널\"\ncategory: \"점검\"\nvendor: HPE\ncustomer: \"테스트고객사\"\ndate: 2026-12-01\ncreated: 2026-12-17\nupdated: 2026-12-17\ntags:\n  - \"테스트\"\n  - \"커널\"\n---\n# [테스트] 커널\n\n> 안내 문구\n\n## 1. 개요\n\n커널을 올린다.\n\n## 3. 작업 절차\n\n```bash\n## 이건 코드 속 주석\nuname -r\n```\n\n## 메모 (양식 밖)\n\n자유 메모\n";
 

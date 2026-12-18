@@ -788,7 +788,8 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; opaci
 
 @media (max-width: 760px) {
   .pagehead { flex-wrap: wrap; }
-  .pageacts .btn.plain { display: none; }
+  .pageacts .btn.plain:not(.edit) { display: none; }
+  .pageacts .btn.plain.edit, [data-layout="ide"] .pageacts .btn.plain.edit { background: var(--fill-2, rgba(127,127,127,.14)); color: var(--accent); font-weight: 600; height: 34px; padding: 0 16px; border-radius: 999px; }
   .tsearch { order: 0; flex: 1 1 100%; width: auto; height: 36px; }
   .ftoolbar .fleft .tsearch { order: 0; }
 }
@@ -972,4 +973,19 @@ a.grid-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
     [data-layout="ide"] .field select option:checked { background: var(--accent-soft); color: var(--text); font-weight: 600; }
     [data-layout="ide"] .field select option::checkmark { color: var(--accent); }
   }
+}
+
+/* 폰: 날짜·시간 칸은 내용 길이만큼만 (한 줄 전체를 차지하지 않게) */
+@media (max-width: 760px) {
+  .field input[type="date"], .field .dp-wrap:has(> input[data-picker="date"]) { width: 172px; max-width: 100%; }
+  .field input[type="time"], .field .dp-wrap:has(> input[data-picker="time"]) { width: 132px; max-width: 100%; }
+  .field input[type="date"], .field input[type="time"] { -webkit-appearance: none; appearance: none; min-height: 42px; text-align: left; }
+  .field input[type="date"]::-webkit-date-and-time-value, .field input[type="time"]::-webkit-date-and-time-value { text-align: left; }
+}
+
+/* 저장 후 계속 작성: 저장 시각 */
+.form-actions .save-status { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.form-actions .save-status:empty { display: none; }
+@media (max-width: 760px) {
+  .form-actions .save-status { flex-basis: 100%; order: 10; text-align: right; }
 }

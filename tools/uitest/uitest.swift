@@ -1,6 +1,7 @@
 // 화면 동작 시험기 (macOS WebKit). 페이지를 열고 시험 스크립트를 넣은 뒤
 // window.__uitest 에 담긴 결과를 출력한다. 실패가 하나라도 있으면 종료 코드 1.
-// 사용: uitest <url> <test.js>
+// 사용: uitest <url> <test.js>   (창 너비: UITEST_WIDTH=390, 기본 1280)
+// 시험 중 페이지가 옮겨 가면 새 페이지에도 시험 스크립트를 다시 넣는다.
 import Cocoa
 import WebKit
 
@@ -24,7 +25,7 @@ class D: NSObject, WKNavigationDelegate {
         web.evaluateJavaScript("window.__uitest ? JSON.stringify(window.__uitest) : ''") { r, _ in
             let s = (r as? String) ?? ""
             if s.isEmpty {
-                if n > 100 { print("timeout"); exit(1) }
+                if n > 250 { print("timeout"); exit(1) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.poll(web, n + 1) }
                 return
             }
@@ -44,8 +45,9 @@ class D: NSObject, WKNavigationDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
-let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
-let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 900))
+let width = Double(ProcessInfo.processInfo.environment["UITEST_WIDTH"] ?? "") ?? 1280
+let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+let web = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: 900))
 win.contentView = web
 let d = D(script)
 web.navigationDelegate = d

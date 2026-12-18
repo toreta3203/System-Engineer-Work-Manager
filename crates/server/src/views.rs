@@ -487,7 +487,8 @@ fn page_head(title: &str, blocks: &[Block]) -> PageHead {
         }
         if !primary.is_empty() || !other.is_empty() {
             actions = Some(html! {
-                @for (l, h) in &other { a.btn.plain href=(h) { (l) } }
+                // '수정'은 폰에서도 보이게 (다른 보조 동작은 폰에서 숨김)
+                @for (l, h) in &other { a.btn.plain.edit[l == "수정"] href=(h) { (l) } }
                 @for (l, h) in &primary {
                     a.btn.primary href=(h) { svg.ico viewBox="0 0 16 16" aria-hidden="true" { path d="M8 3.5v9M3.5 8h9" {} } (l) }
                 }
@@ -782,10 +783,16 @@ fn form(f: &Form) -> Markup {
                 button.btn.secondary[!extra.is_empty()] type="submit" { (f.submit) }
                 @for b in &extra {
                     @if let FieldKind::Submit(v) = &b.kind {
-                        button.btn.primary type="submit" name=(b.name) value=(v) data-busy=[b.help.as_deref()] { (b.label) }
+                        @if b.name == "stay" {
+                            // 저장 후 계속 작성: 화면 이동 없이 저장한다 (app.js)
+                            button.btn.secondary.stay type="submit" name=(b.name) value=(v) data-stay="1" data-busy=[b.help.as_deref()] { (b.label) }
+                        } @else {
+                            button.btn.primary type="submit" name=(b.name) value=(v) data-busy=[b.help.as_deref()] { (b.label) }
+                        }
                     }
                 }
                 @if let Some(c) = &f.cancel { a.btn.secondary href=(c) { "취소" } }
+                @if extra.iter().any(|b| b.name == "stay") { span.save-status role="status" aria-live="polite" {} }
             }
         }
     }
