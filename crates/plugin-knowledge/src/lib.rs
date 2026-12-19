@@ -66,6 +66,16 @@ fn doc_item(r: &RecordSummary, now: i64) -> Item {
     }
 }
 
+/// 기술 문서 목록 줄: 오른쪽에 상태, 첫 태그는 아랫줄로.
+fn doc_list_item(r: &RecordSummary, now: i64) -> Item {
+    let mut it = doc_item(r, now);
+    if let Some(t) = r.tags.first() {
+        it.subtitle = Some(format!("{} · #{t}", it.subtitle.unwrap_or_default()));
+    }
+    it.badge = Some(doc_status(&r.fields));
+    it
+}
+
 /// 코드 안에 들어 있는 것보다 긴 울타리(```)를 만든다.
 fn fence_for(code: &str) -> String {
     let mut max = 0;
@@ -84,6 +94,13 @@ fn fence_for(code: &str) -> String {
 fn code_block(lang: &str, code: &str) -> String {
     let f = fence_for(code);
     format!("{f}{lang}\n{code}\n{f}\n")
+}
+
+/// 기술 문서 상태. 상태 속성이 없는 예전 문서는 '완료'로 본다 (파일은 고치지 않는다).
+pub const DOC_STATUSES: &[&str] = &["작성 중", "완료"];
+
+pub fn doc_status(fields: &std::collections::BTreeMap<String, String>) -> String {
+    fields.get("status").map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("완료").to_string()
 }
 
 fn chip_href(base: &str, params: &[(&str, &str)]) -> String {
@@ -108,6 +125,7 @@ impl PageProvider for DocsPage {
         let folder = params.get("folder").map(String::as_str).unwrap_or("");
         let tag = params.get("tag").map(String::as_str).unwrap_or("");
         let sort = params.get("sort").map(String::as_str).unwrap_or("recent");
+        let status = params.get("status").map(String::as_str).unwrap_or("");
         let now = unix_now();
 
         let new_href = if folder.is_empty() { "/a/doc-new".to_string() } else { format!("/a/doc-new?folder={}", url_encode(folder)) };
@@ -118,9 +136,9 @@ impl PageProvider for DocsPage {
 
         let folders = q.folders("doc")?;
         if !folders.is_empty() {
-            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("tag", tag), ("sort", sort)]), folder.is_empty())];
+            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("tag", tag), ("status", status), ("sort", sort)]), folder.is_empty())];
             for (f, n) in folders {
-                let href = chip_href("/p/docs", &[("folder", &f), ("tag", tag), ("sort", sort)]);
+                let href = chip_href("/p/docs", &[("folder", &f), ("tag", tag), ("status", status), ("sort", sort)]);
                 let sel = f == folder;
                 chips.push((format!("{f} {n}"), href, sel));
             }
@@ -130,9 +148,9 @@ impl PageProvider for DocsPage {
 
         let tags = q.tags("doc")?;
         if !tags.is_empty() {
-            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("folder", folder), ("sort", sort)]), tag.is_empty())];
+            let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("folder", folder), ("status", status), ("sort", sort)]), tag.is_empty())];
             for (t, n) in tags.into_iter().take(40) {
-                let href = chip_href("/p/docs", &[("folder", folder), ("tag", &t), ("sort", sort)]);
+                let href = chip_href("/p/docs", &[("folder", folder), ("tag", &t), ("status", status), ("sort", sort)]);
                 let sel = t.eq_ignore_ascii_case(tag);
                 chips.push((format!("#{t} {n}"), href, sel));
             }
@@ -147,16 +165,25 @@ impl PageProvider for DocsPage {
             text: None,
         };
         let order = if sort == "title" { ListOrder::Title } else { ListOrder::RecentlyUpdated };
-        let docs = q.list(&filter, order, 500)?;
+        let all = q.list(&filter, order, 2000)?;
+        // 상태: 작성 중 / 완료 (상태가 없는 예전 문서는 완료)
+        let mut chips = vec![("전체".to_string(), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("sort", sort)]), status.is_empty())];
+        for st in DOC_STATUSES {
+            let n = all.iter().filter(|d| doc_status(&d.fields) == *st).count();
+            chips.push((format!("{st} {n}"), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("status", st), ("sort", sort)]), status == *st));
+        }
+        blocks.push(Block::Heading("상태".into()));
+        blocks.push(Block::Chips(chips));
+        let docs: Vec<&RecordSummary> = all.iter().filter(|d| status.is_empty() || doc_status(&d.fields) == status).take(500).collect();
         blocks.push(Block::Chips(vec![
-            ("최근 수정순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag)]), sort != "title"),
-            ("폴더·이름순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("sort", "title")]), sort == "title"),
+            ("최근 수정순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("status", status)]), sort != "title"),
+            ("폴더·이름순".into(), chip_href("/p/docs", &[("folder", folder), ("tag", tag), ("status", status), ("sort", "title")]), sort == "title"),
         ]));
         blocks.push(Block::Heading(format!("문서 {}개", docs.len())));
         if docs.is_empty() {
             blocks.push(Block::Text("조건에 맞는 문서가 없습니다.".into()));
         } else {
-            blocks.push(Block::Items(docs.iter().map(|d| doc_item(d, now)).collect()));
+            blocks.push(Block::Items(docs.iter().map(|d| doc_list_item(d, now)).collect()));
         }
         Ok(PageView { title: "기술 문서".into(), blocks })
     }
@@ -348,6 +375,9 @@ impl PageProvider for DocPage {
                 props.push((property_label(k, labels), v.clone()));
             }
         }
+        if !work && !doc.fields.contains_key("status") {
+            props.push(("상태".into(), "완료".into()));
+        }
         if let Some((d, t)) = task_progress(&doc.fields) {
             props.insert(1, ("진행".into(), format!("체크 {d}/{t} ({}%)", d * 100 / t)));
             let status = doc.fields.get("status").map(|s| s.trim()).unwrap_or("");
@@ -488,7 +518,12 @@ impl DashboardCardProvider for DocCountCard {
     fn card(&self, q: &dyn Query) -> Result<Card, QueryError> {
         Ok(Card {
             title: "기술 문서".into(),
-            content: CardContent::Stat { value: q.count(Some("doc"))?.to_string(), label: "개 문서".into() },
+            content: {
+                let all = q.list(&ListFilter { kind: Some("doc".into()), ..Default::default() }, ListOrder::RecentlyUpdated, 5000)?;
+                let writing = all.iter().filter(|r| doc_status(&r.fields) == "작성 중").count();
+                let label = if writing > 0 { format!("개 문서 · 작성 중 {writing}") } else { "개 문서".into() };
+                CardContent::Stat { value: all.len().to_string(), label }
+            },
             href: Some("/p/docs".into()),
             tone: None,
         })

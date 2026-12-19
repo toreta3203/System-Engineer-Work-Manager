@@ -37,6 +37,9 @@ if [ -x "${EWM_BIN:-}" ]; then
 단계 둘" --data-urlencode "sec_3=확인 하나" --data-urlencode "sec_4=- 09:00 시작" --data-urlencode "sec_5=메모" http://127.0.0.1:8099/a/work-new
   U=$(curl -s "http://127.0.0.1:8099/search?q=%EB%B3%B4%EA%B8%B0%20%EC%8B%9C%ED%97%98" | grep -o '/p/doc?uid=[^"]*' | head -1 | sed 's/&amp;/\&/g')
   "$BIN" "http://127.0.0.1:8099$U" "$DIR/docview-plan.test.js"
+  # 기술 문서 상태: 상태 없는 예전 문서(a.md) + 새로 쓴 '작성 중' 문서
+  curl -s -o /dev/null -H "Origin: http://127.0.0.1:8099" --data-urlencode "title=상태 시험" --data-urlencode "prop_status=작성 중" http://127.0.0.1:8099/a/doc-new
+  "$BIN" "http://127.0.0.1:8099/p/docs" "$DIR/docstatus.test.js"
 else
   echo "(선택지 관리 시험은 EWM_BIN=target/debug/ewm 을 주면 시험용 서버로 돌립니다)"
 fi

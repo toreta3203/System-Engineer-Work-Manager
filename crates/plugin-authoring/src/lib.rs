@@ -97,6 +97,8 @@ fn work_section_index(h: &str) -> Option<usize> {
 
 /// 작업 문서 상태
 pub const WORK_STATUSES: &[&str] = &["계획", "진행 중", "완료", "취소"];
+/// 기술 문서 상태 (머리말 키 status, 작업 문서와 같은 키)
+pub const DOC_STATUSES: &[&str] = &["작성 중", "완료"];
 
 /// 작업 문서를 저장할 폴더 (원본 options `work_folder` 가 있으면 그것)
 pub const DEFAULT_WORK_FOLDER: &str = "작업 기록";
@@ -355,6 +357,7 @@ fn sub_group(label: &str, open: bool) -> FormField {
 fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> String, folder: Option<Vec<String>>) -> Vec<FormField> {
     let opts = choice_options(ctx);
     let mut fields = vec![group("기본 정보", true)];
+    let new = folder.is_some();
     if let Some(folders) = folder {
         fields.push(
             FormField::new("folder", "폴더", FieldKind::Suggest(folders))
@@ -373,6 +376,16 @@ fn meta_fields(ctx: &ActionCtx, src: &WritableSource, get: &dyn Fn(&str) -> Stri
             .value(get("category"))
             .placeholder("선택하거나 직접 입력하십시오"),
     );
+    // 상태: 새 문서는 '작성 중', 상태가 없는 예전 문서는 '완료'
+    let status = {
+        let s = get("prop_status");
+        if !s.trim().is_empty() { s.trim().to_string() } else if new { DOC_STATUSES[0].to_string() } else { DOC_STATUSES[1].to_string() }
+    };
+    let mut statuses: Vec<(String, String)> = DOC_STATUSES.iter().map(|s| (s.to_string(), s.to_string())).collect();
+    if !statuses.iter().any(|(v, _)| *v == status) {
+        statuses.push((status.clone(), status.clone()));
+    }
+    fields.push(FormField::new("prop_status", "상태", FieldKind::Select(statuses)).value(status).help("작성 중인 문서는 목록에서 '작성 중'으로 거를 수 있습니다."));
     fields.push(group("속성", false).help("작성일과 수정일은 저장 시 자동으로 입력됩니다. 선택지는 설정의 '선택지 관리'에서 변경합니다."));
     for (k, label) in properties(src) {
         let name = format!("prop_{k}");
@@ -987,7 +1000,9 @@ impl ActionProvider for DocNew {
         }
         let folder = clean_folder(&get("folder"));
         let rel = if folder.is_empty() { format!("{name}.md") } else { format!("{folder}/{name}.md") };
-        let props: Vec<(String, String)> = properties(&src).into_iter().map(|(k, _)| (k.clone(), get(&format!("prop_{k}")))).collect();
+        let mut props: Vec<(String, String)> = properties(&src).into_iter().map(|(k, _)| (k.clone(), get(&format!("prop_{k}")))).collect();
+        let status = get("prop_status");
+        props.insert(0, ("status".into(), if status.trim().is_empty() { DOC_STATUSES[0].into() } else { status }));
         let mut sections: Vec<String> = (1..=SECTIONS.len()).map(|i| get(&format!("sec_{i}"))).collect();
         // 예전 양식(본문 한 칸)으로 온 값은 개요 대신 본문 전체로 쓴다
         let legacy = form.get("body").filter(|b| !b.trim().is_empty() && sections.iter().all(|s| s.trim().is_empty()));
@@ -1289,6 +1304,7 @@ impl DocEdit {
             }
         } else {
             meta.insert("category".into(), fm_get(&parts, "category"));
+            meta.insert("prop_status".into(), fm_get(&parts, "status"));
             for (k, _) in properties(&src) {
                 meta.insert(format!("prop_{k}"), fm_get(&parts, &k));
             }
@@ -1306,6 +1322,10 @@ impl DocEdit {
             fields.extend(work_meta_fields(ctx, &get, false));
         } else {
             fields.extend(meta_fields(ctx, &src, &get, None));
+            // 상태가 없는 예전 문서: '완료'로 보여 주되, 바꾸지 않으면 파일에 쓰지 않는다
+            if fm_get(&parts, "status").is_empty() {
+                fields.push(FormField::new("status_missing", "", FieldKind::Hidden).value("1"));
+            }
         }
         let find = |h: &str| {
             if work {
@@ -1392,6 +1412,10 @@ fn edit_input(form: &Params, src: &WritableSource) -> EditInput {
         }
     } else {
         meta.push(("category".to_string(), get("category")));
+        let untouched = get("status_missing") == "1" && get("prop_status").trim() == DOC_STATUSES[1];
+        if form.contains_key("prop_status") && !untouched {
+            meta.push(("status".to_string(), get("prop_status")));
+        }
         for (k, _) in properties(src) {
             meta.push((k.clone(), get(&format!("prop_{k}"))));
         }
@@ -1657,6 +1681,26 @@ mod tests {
         assert_eq!(safe_file_name("  RHEL 9: GRUB/복구?  "), "RHEL 9- GRUB-복구-");
         assert_eq!(safe_file_name("..hidden"), "hidden");
         assert_eq!(safe_file_name("   "), "");
+    }
+
+    #[test]
+    fn doc_status_written_only_when_chosen() {
+        let src = WritableSource { id: "v".into(), adapter: "obsidian".into(), options: Default::default() };
+        let mut f: Params = [("title", "[테스트] 커널"), ("prop_status", "완료"), ("status_missing", "1"), ("n", "0")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        // 상태가 없던 문서를 '완료' 그대로 저장: 상태 줄을 넣지 않는다
+        assert!(!edit_input(&f, &src).meta.iter().any(|(k, _)| k == "status"));
+        f.insert("prop_status".into(), "작성 중".into());
+        let input = edit_input(&f, &src);
+        assert!(input.meta.iter().any(|(k, v)| k == "status" && v == "작성 중"));
+        let out = apply_edit(SAMPLE, &input, "2026-12-20").unwrap();
+        assert!(out.contains("status: 작성 중") || out.contains("status: \"작성 중\""), "{out}");
+        // 새 문서: 상태가 분류 다음에
+        let md = build_new_doc("t", "점검", &[("status".into(), "작성 중".into())], "", "2026-12-19", &[]);
+        let fm = split_frontmatter(&md).0;
+        assert!(fm.find("category").unwrap() < fm.find("status").unwrap(), "{fm}");
     }
 
     #[test]
